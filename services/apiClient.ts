@@ -17,37 +17,56 @@ export class ApiError extends Error {
   }
 }
 
-export interface ApiGetOptions {
+export interface ApiRequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   params?: Record<string, string | number | boolean | undefined | null>;
+  body?: unknown;
+  token?: string | null;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
 
-function buildUrl(path: string, params?: ApiGetOptions['params']): string {
+export type ApiGetOptions = Omit<ApiRequestOptions, 'method' | 'body'>;
+
+function buildUrl(path: string, params?: ApiRequestOptions['params']): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const url = new URL(`${API_CONFIG.v1BaseUrl}${cleanPath}`);
 
   if (params) {
     Object.entries(params).forEach(([key, value]) => {
-      if (value !== undefined && value !== null && value !== '') {
-        url.searchParams.set(key, String(value));
+      if (value === undefined || value === null) return;
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed === '') return;
+        url.searchParams.set(key, trimmed);
+        return;
       }
+      if (typeof value === 'boolean') {
+        // Laravel 'boolean' query validation accepts '1' / '0', not 'true' / 'false'.
+        url.searchParams.set(key, value ? '1' : '0');
+        return;
+      }
+      if (typeof value === 'number' && !Number.isFinite(value)) {
+        return;
+      }
+      url.searchParams.set(key, String(value));
     });
   }
 
   return url.toString();
 }
 
-/**
- * Reusable GET request wrapper with timeout and AbortSignal cancellation.
- */
-export async function apiGet<T>(path: string, options?: ApiGetOptions): Promise<T> {
-  const timeoutMs = options?.timeoutMs ?? API_CONFIG.timeoutMs;
+export async function apiRequest<T>(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<T> {
+  const method = options.method ?? 'GET';
+  const timeoutMs = options.timeoutMs ?? API_CONFIG.timeoutMs;
   const controller = new AbortController();
   let didTimeout = false;
 
   const onExternalAbort = () => controller.abort();
-  if (options?.signal) {
+  if (options.signal) {
     if (options.signal.aborted) {
       controller.abort();
     } else {
@@ -60,22 +79,42 @@ export async function apiGet<T>(path: string, options?: ApiGetOptions): Promise<
     controller.abort();
   }, timeoutMs);
 
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
   try {
-    const response = await fetch(buildUrl(path, options?.params), {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
+    const response = await fetch(buildUrl(path, options.params), {
+      method,
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: controller.signal,
     });
 
     const json = (await response.json().catch(() => null)) as
-      | (T & { message?: string; success?: boolean })
+      | (T & {
+          message?: string;
+          success?: boolean;
+          errors?: Record<string, string[]>;
+        })
       | null;
 
     if (!response.ok) {
+      const firstValidationError = json?.errors
+        ? Object.values(json.errors).flat()[0]
+        : undefined;
       throw new ApiError(
-        json?.message || `Request failed with status ${response.status}`,
+        firstValidationError ||
+          json?.message ||
+          `Request failed with status ${response.status}`,
         { status: response.status }
       );
     }
@@ -106,6 +145,34 @@ export async function apiGet<T>(path: string, options?: ApiGetOptions): Promise<
     );
   } finally {
     clearTimeout(timer);
-    options?.signal?.removeEventListener('abort', onExternalAbort);
+    options.signal?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+export function apiGet<T>(path: string, options?: ApiGetOptions): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: 'GET' });
+}
+
+export function apiPost<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, 'method' | 'body'>
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: 'POST', body });
+}
+
+export function apiPut<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, 'method' | 'body'>
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: 'PUT', body });
+}
+
+export function apiDelete<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, 'method' | 'body'>
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: 'DELETE', body });
 }

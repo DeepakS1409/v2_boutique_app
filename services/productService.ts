@@ -20,6 +20,12 @@ function filterInStock(products: ApiProduct[]): ApiProduct[] {
   return products.filter((item) => item.in_stock && item.stock_quantity > 0);
 }
 
+function normalizePositiveInt(value: number | undefined, fallback: number, max?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const intVal = Math.max(1, Math.floor(value));
+  return max ? Math.min(max, intVal) : intVal;
+}
+
 export async function fetchCategories(signal?: AbortSignal): Promise<ApiCategory[]> {
   const response = await apiGet<ApiResponse<ApiCategory[]>>('/categories', { signal });
   return Array.isArray(response.data) ? response.data : [];
@@ -29,22 +35,35 @@ export async function fetchProducts(
   params: ProductQueryParams = {},
   signal?: AbortSignal
 ): Promise<PaginatedApiResponse<ApiProduct>> {
-  const response = await apiGet<PaginatedApiResponse<ApiProduct>>('/products', {
+  const page = normalizePositiveInt(params.page, 1);
+  const perPage = normalizePositiveInt(params.per_page, 12, 50);
+
+  const response = await apiGet<Partial<PaginatedApiResponse<ApiProduct>>>('/products', {
     params: {
-      page: params.page ?? 1,
-      per_page: params.per_page ?? 10,
+      page,
+      per_page: perPage,
       category: params.category,
       q: params.q,
       sort: params.sort,
       featured: params.featured,
-      in_stock: params.in_stock ?? true,
+      in_stock: params.in_stock,
     },
     signal,
   });
 
+  const items = filterInStock(Array.isArray(response.data) ? response.data : []);
+  const meta = response.meta ?? {
+    current_page: page,
+    per_page: perPage,
+    total: items.length,
+    last_page: 1,
+  };
+
   return {
-    ...response,
-    data: filterInStock(Array.isArray(response.data) ? response.data : []),
+    success: response.success ?? true,
+    data: items,
+    meta,
+    message: response.message,
   };
 }
 
@@ -52,8 +71,9 @@ export async function fetchFeaturedProducts(
   limit = 4,
   signal?: AbortSignal
 ): Promise<ApiProduct[]> {
+  const safeLimit = normalizePositiveInt(limit, 4, 12);
   const response = await apiGet<ApiResponse<ApiProduct[]>>('/products/featured', {
-    params: { limit },
+    params: { limit: safeLimit },
     signal,
   });
 

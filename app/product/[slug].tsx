@@ -17,23 +17,49 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorStateView } from '@/components/ErrorStateView';
+import { SampleDataBanner } from '@/components/SampleDataBanner';
 import { resolveImageUrl } from '@/constants/api';
 import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useAuth } from '@/contexts/AuthContext';
+import { useCartWishlist } from '@/contexts/CartWishlistContext';
 import { ApiError, fetchProductBySlug } from '@/services';
 import { ApiProduct } from '@/types/api';
 import { formatPrice } from '@/utils/formatters';
+import {
+  getSampleProductBySlug,
+  isSampleModeEnabled,
+  isSampleProduct,
+} from '@/utils/sampleFallback';
 
 export default function ProductDetailsScreen() {
   const { width } = useWindowDimensions();
   const { slug } = useLocalSearchParams<{ slug: string }>();
+  const { isAuthenticated } = useAuth();
+  const { isInWishlist, toggleWishlist, addToCart, isMutating } =
+    useCartWishlist();
 
   const [product, setProduct] = useState<ApiProduct | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [selectedSize, setSelectedSize] = useState<string | null>(null);
+  const [selectedColour, setSelectedColour] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+
+  const initProductSelection = (data: ApiProduct) => {
+    const firstAvailableSize = data.sizes?.find(
+      (s) => s.available && s.stock_quantity > 0
+    );
+    setSelectedSize(firstAvailableSize?.label ?? null);
+
+    const firstColour =
+      data.colours?.find((c) => c.available)?.name ??
+      data.primary_colour ??
+      null;
+    setSelectedColour(firstColour);
+  };
 
   const loadProduct = useCallback(async () => {
     if (!slug) {
@@ -48,21 +74,37 @@ export default function ProductDetailsScreen() {
 
     setLoading(true);
     setErrorMessage(null);
+    setActionMessage(null);
+
+    if (isSampleModeEnabled() && String(slug).startsWith('sample-')) {
+      const sampleItem = getSampleProductBySlug(String(slug));
+      if (sampleItem) {
+        setProduct(sampleItem);
+        initProductSelection(sampleItem);
+        setLoading(false);
+        return;
+      }
+    }
 
     try {
       const data = await fetchProductBySlug(String(slug), controller.signal);
       setProduct(data);
-      const firstAvailable = data.sizes?.find(
-        (s) => s.available && s.stock_quantity > 0
-      );
-      setSelectedSize(firstAvailable?.label ?? null);
+      initProductSelection(data);
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
-      setErrorMessage(
-        error instanceof ApiError
-          ? error.message
-          : 'Unable to load product details.'
-      );
+      const sampleFallback = isSampleModeEnabled()
+        ? getSampleProductBySlug(String(slug))
+        : null;
+      if (sampleFallback) {
+        setProduct(sampleFallback);
+        initProductSelection(sampleFallback);
+      } else {
+        setErrorMessage(
+          error instanceof ApiError
+            ? error.message
+            : 'Unable to load product details.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -86,11 +128,10 @@ export default function ProductDetailsScreen() {
         .filter((u): u is string => Boolean(u)) ?? [];
     if (fromImages.length > 0) return fromImages;
 
-    const fallbacks = [
+    return [
       resolveImageUrl(product.primary_image),
       resolveImageUrl(product.secondary_image),
     ].filter((u): u is string => Boolean(u));
-    return fallbacks;
   })();
 
   const availableSizes =
@@ -112,12 +153,77 @@ export default function ProductDetailsScreen() {
     return [];
   })();
 
+  const sampleProduct = isSampleProduct(product);
+  const savedInWishlist = product ? isInWishlist(product.id) : false;
+
   const handleGalleryScrollEnd = (
     event: NativeSyntheticEvent<NativeScrollEvent>
   ) => {
     const idx = Math.round(event.nativeEvent.contentOffset.x / width);
     if (idx >= 0 && idx < galleryUrls.length) {
       setActiveImageIndex(idx);
+    }
+  };
+
+  const handleToggleWishlist = async () => {
+    if (!product) return;
+    setActionMessage(null);
+
+    if (sampleProduct) {
+      setActionMessage(
+        'Sample products cannot be saved to the real wishlist.'
+      );
+      return;
+    }
+
+    if (!isAuthenticated) {
+      router.push({
+        pathname: '/auth/login',
+        params: { redirect: `/product/${product.slug}` },
+      });
+      return;
+    }
+
+    try {
+      const added = await toggleWishlist(product);
+      setActionMessage(added ? 'Saved to your Wishlist.' : 'Removed from Wishlist.');
+    } catch (error) {
+      setActionMessage(
+        error instanceof Error ? error.message : 'Unable to update wishlist.'
+      );
+    }
+  };
+
+  const handleAddToCart = async () => {
+    if (!product) return;
+    setActionMessage(null);
+
+    if (sampleProduct) {
+      setActionMessage(
+        'Sample products cannot be added to the real shopping cart.'
+      );
+      return;
+    }
+
+    if (!isAuthenticated) {
+      router.push({
+        pathname: '/auth/login',
+        params: { redirect: `/product/${product.slug}` },
+      });
+      return;
+    }
+
+    try {
+      await addToCart(product, {
+        size: selectedSize,
+        colour: selectedColour,
+        quantity: 1,
+      });
+      setActionMessage('Added to your Shopping Cart.');
+    } catch (error) {
+      setActionMessage(
+        error instanceof Error ? error.message : 'Unable to add to cart.'
+      );
     }
   };
 
@@ -137,7 +243,19 @@ export default function ProductDetailsScreen() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           {product?.name || 'Product Details'}
         </Text>
-        <View style={styles.headerSpacer} />
+        <Pressable
+          onPress={() => void handleToggleWishlist()}
+          disabled={!product || isMutating}
+          style={styles.backBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Toggle wishlist"
+        >
+          <Ionicons
+            name={savedInWishlist ? 'heart' : 'heart-outline'}
+            size={20}
+            color={savedInWishlist ? Colors.rosewood : Colors.obsidian}
+          />
+        </Pressable>
       </View>
 
       {loading ? (
@@ -154,148 +272,204 @@ export default function ProductDetailsScreen() {
           />
         </View>
       ) : (
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.galleryContainer}>
-            {galleryUrls.length > 0 ? (
-              <>
-                <ScrollView
-                  horizontal
-                  pagingEnabled
-                  showsHorizontalScrollIndicator={false}
-                  onMomentumScrollEnd={handleGalleryScrollEnd}
-                >
-                  {galleryUrls.map((uri, idx) => (
-                    <Image
-                      key={`${uri}-${idx}`}
-                      source={{ uri }}
-                      style={[styles.galleryImage, { width }]}
-                      resizeMode="cover"
-                    />
-                  ))}
-                </ScrollView>
-
-                {galleryUrls.length > 1 ? (
-                  <View style={styles.dots}>
-                    {galleryUrls.map((_, idx) => (
-                      <View
-                        key={idx}
-                        style={[
-                          styles.dot,
-                          idx === activeImageIndex ? styles.dotActive : null,
-                        ]}
+        <>
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.galleryContainer}>
+              {galleryUrls.length > 0 ? (
+                <>
+                  <ScrollView
+                    horizontal
+                    pagingEnabled
+                    showsHorizontalScrollIndicator={false}
+                    onMomentumScrollEnd={handleGalleryScrollEnd}
+                  >
+                    {galleryUrls.map((uri, idx) => (
+                      <Image
+                        key={`${uri}-${idx}`}
+                        source={{ uri }}
+                        style={[styles.galleryImage, { width }]}
+                        resizeMode="cover"
                       />
                     ))}
-                  </View>
-                ) : null}
-              </>
-            ) : (
-              <View style={[styles.galleryPlaceholder, { width }]}>
-                <Ionicons name="shirt-outline" size={48} color={Colors.slate} />
-              </View>
-            )}
-          </View>
+                  </ScrollView>
 
-          <View style={styles.infoSection}>
-            <View style={styles.metaRow}>
-              <Text style={styles.categoryTag}>
-                {product.category?.name || 'V2 BOUTIQUE'}
-              </Text>
-              <Text
-                style={[
-                  styles.stockPill,
-                  product.in_stock ? styles.stockOk : styles.stockOut,
-                ]}
-              >
-                {product.stock_label}
-              </Text>
-            </View>
-
-            <Text style={styles.productName}>{product.name}</Text>
-
-            <View style={styles.priceRow}>
-              <Text style={styles.price}>
-                {formatPrice(product.selling_price, product.currency)}
-              </Text>
-              {product.original_price &&
-              product.original_price > product.selling_price ? (
-                <Text style={styles.originalPrice}>
-                  {formatPrice(product.original_price, product.currency)}
-                </Text>
-              ) : null}
-              {product.discount_percent ? (
-                <Text style={styles.discountText}>
-                  {product.discount_percent}% OFF
-                </Text>
-              ) : null}
-            </View>
-
-            {availableSizes.length > 0 ? (
-              <View style={styles.block}>
-                <Text style={styles.blockTitle}>Available Sizes</Text>
-                <View style={styles.chipRow}>
-                  {availableSizes.map((size) => {
-                    const isSelected = selectedSize === size.label;
-                    return (
-                      <Pressable
-                        key={size.label}
-                        onPress={() => setSelectedSize(size.label)}
-                        style={[
-                          styles.sizeChip,
-                          isSelected ? styles.sizeChipActive : null,
-                        ]}
-                      >
-                        <Text
+                  {galleryUrls.length > 1 ? (
+                    <View style={styles.dots}>
+                      {galleryUrls.map((_, idx) => (
+                        <View
+                          key={idx}
                           style={[
-                            styles.sizeChipText,
-                            isSelected ? styles.sizeChipTextActive : null,
+                            styles.dot,
+                            idx === activeImageIndex ? styles.dotActive : null,
+                          ]}
+                        />
+                      ))}
+                    </View>
+                  ) : null}
+                </>
+              ) : (
+                <View style={[styles.galleryPlaceholder, { width }]}>
+                  <Ionicons name="shirt-outline" size={48} color={Colors.slate} />
+                </View>
+              )}
+            </View>
+
+            <View style={styles.infoSection}>
+              {sampleProduct ? (
+                <SampleDataBanner message="SAMPLE PRODUCT — Temporary UI test item. Not real inventory." />
+              ) : null}
+
+              {actionMessage ? (
+                <View style={styles.actionBanner}>
+                  <Text style={styles.actionBannerText}>{actionMessage}</Text>
+                </View>
+              ) : null}
+
+              <View style={styles.metaRow}>
+                <Text style={styles.categoryTag}>
+                  {product.category?.name || 'V2 BOUTIQUE'}
+                </Text>
+                <Text
+                  style={[
+                    styles.stockPill,
+                    product.in_stock ? styles.stockOk : styles.stockOut,
+                  ]}
+                >
+                  {product.stock_label}
+                </Text>
+              </View>
+
+              <Text style={styles.productName}>{product.name}</Text>
+
+              <View style={styles.priceRow}>
+                <Text style={styles.price}>
+                  {formatPrice(product.selling_price, product.currency)}
+                </Text>
+                {product.original_price &&
+                product.original_price > product.selling_price ? (
+                  <Text style={styles.originalPrice}>
+                    {formatPrice(product.original_price, product.currency)}
+                  </Text>
+                ) : null}
+                {product.discount_percent ? (
+                  <Text style={styles.discountText}>
+                    {product.discount_percent}% OFF
+                  </Text>
+                ) : null}
+              </View>
+
+              {availableSizes.length > 0 ? (
+                <View style={styles.block}>
+                  <Text style={styles.blockTitle}>Available Sizes</Text>
+                  <View style={styles.chipRow}>
+                    {availableSizes.map((size) => {
+                      const isSelected = selectedSize === size.label;
+                      return (
+                        <Pressable
+                          key={size.label}
+                          onPress={() => setSelectedSize(size.label)}
+                          style={[
+                            styles.sizeChip,
+                            isSelected ? styles.sizeChipActive : null,
                           ]}
                         >
-                          {size.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                          <Text
+                            style={[
+                              styles.sizeChipText,
+                              isSelected ? styles.sizeChipTextActive : null,
+                            ]}
+                          >
+                            {size.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 </View>
-              </View>
-            ) : null}
+              ) : null}
 
-            {availableColours.length > 0 ? (
-              <View style={styles.block}>
-                <Text style={styles.blockTitle}>Available Colours</Text>
-                <View style={styles.chipRow}>
-                  {availableColours.map((colour) => (
-                    <View key={colour.name} style={styles.colourChip}>
-                      <View
-                        style={[
-                          styles.colourSwatch,
-                          { backgroundColor: colour.hex || Colors.champagne },
-                        ]}
-                      />
-                      <Text style={styles.colourName}>{colour.name}</Text>
-                    </View>
-                  ))}
+              {availableColours.length > 0 ? (
+                <View style={styles.block}>
+                  <Text style={styles.blockTitle}>Available Colours</Text>
+                  <View style={styles.chipRow}>
+                    {availableColours.map((colour) => {
+                      const isSelected = selectedColour === colour.name;
+                      return (
+                        <Pressable
+                          key={colour.name}
+                          onPress={() => setSelectedColour(colour.name)}
+                          style={[
+                            styles.colourChip,
+                            isSelected ? styles.colourChipActive : null,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.colourSwatch,
+                              { backgroundColor: colour.hex || Colors.champagne },
+                            ]}
+                          />
+                          <Text style={styles.colourName}>{colour.name}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 </View>
-              </View>
-            ) : null}
+              ) : null}
 
-            {product.material ? (
-              <View style={styles.block}>
-                <Text style={styles.blockTitle}>Fabric & Material</Text>
-                <Text style={styles.bodyText}>{product.material}</Text>
-              </View>
-            ) : null}
+              {product.material ? (
+                <View style={styles.block}>
+                  <Text style={styles.blockTitle}>Fabric & Material</Text>
+                  <Text style={styles.bodyText}>{product.material}</Text>
+                </View>
+              ) : null}
 
-            {product.description ? (
-              <View style={styles.block}>
-                <Text style={styles.blockTitle}>Description</Text>
-                <Text style={styles.bodyText}>{product.description}</Text>
-              </View>
-            ) : null}
+              {product.description ? (
+                <View style={styles.block}>
+                  <Text style={styles.blockTitle}>Description</Text>
+                  <Text style={styles.bodyText}>{product.description}</Text>
+                </View>
+              ) : null}
+            </View>
+          </ScrollView>
+
+          <View style={styles.bottomBar}>
+            <Pressable
+              onPress={() => void handleToggleWishlist()}
+              disabled={isMutating}
+              style={styles.wishlistBarBtn}
+              accessibilityRole="button"
+            >
+              <Ionicons
+                name={savedInWishlist ? 'heart' : 'heart-outline'}
+                size={20}
+                color={savedInWishlist ? Colors.rosewood : Colors.obsidian}
+              />
+            </Pressable>
+
+            <Pressable
+              onPress={() => void handleAddToCart()}
+              disabled={!product.in_stock || isMutating}
+              style={({ pressed }) => [
+                styles.addToCartBtn,
+                (!product.in_stock || isMutating) ? styles.btnDisabled : null,
+                pressed && product.in_stock ? styles.btnPressed : null,
+              ]}
+              accessibilityRole="button"
+            >
+              {isMutating ? (
+                <ActivityIndicator size="small" color={Colors.warmWhite} />
+              ) : (
+                <Text style={styles.addToCartText}>
+                  {product.in_stock ? 'ADD TO CART' : 'OUT OF STOCK'}
+                </Text>
+              )}
+            </Pressable>
           </View>
-        </ScrollView>
+        </>
       )}
     </SafeAreaView>
   );
@@ -331,9 +505,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginHorizontal: Spacing.sm,
   },
-  headerSpacer: {
-    width: 36,
-  },
   centerState: {
     flex: 1,
     alignItems: 'center',
@@ -348,7 +519,7 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
   },
   scrollContent: {
-    paddingBottom: Spacing.xxl,
+    paddingBottom: Spacing.xl,
   },
   galleryContainer: {
     backgroundColor: Colors.surfaceSoft,
@@ -384,6 +555,20 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.warmWhite,
     borderTopWidth: 1,
     borderTopColor: Colors.border,
+  },
+  actionBanner: {
+    backgroundColor: Colors.champagneLight,
+    borderWidth: 1,
+    borderColor: Colors.champagneMuted,
+    borderRadius: 8,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    marginBottom: Spacing.md,
+  },
+  actionBannerText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.obsidian,
   },
   metaRow: {
     flexDirection: 'row',
@@ -485,6 +670,10 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     backgroundColor: Colors.ivory,
   },
+  colourChipActive: {
+    borderColor: Colors.obsidian,
+    backgroundColor: Colors.champagneLight,
+  },
   colourSwatch: {
     width: 14,
     height: 14,
@@ -500,5 +689,45 @@ const styles = StyleSheet.create({
   bodyText: {
     ...Typography.body,
     color: Colors.slate,
+  },
+  bottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
+    backgroundColor: Colors.warmWhite,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  wishlistBarBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surfaceSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addToCartBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 8,
+    backgroundColor: Colors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addToCartText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 1,
+    color: Colors.warmWhite,
+  },
+  btnDisabled: {
+    opacity: 0.6,
+  },
+  btnPressed: {
+    opacity: 0.9,
   },
 });

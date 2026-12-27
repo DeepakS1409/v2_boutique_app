@@ -1,11 +1,21 @@
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrandMonogram } from '@/components/BrandMonogram';
 import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useAuth } from '@/contexts/AuthContext';
+import { isSyntheticMobileEmail } from '@/services';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -44,6 +54,13 @@ const ACCOUNT_PLACEHOLDERS: AccountRow[] = [
 ];
 
 export default function AccountScreen() {
+  const { user, isAuthenticated, isInitializing, isMutating, logout } = useAuth();
+
+  const displayEmail =
+    user?.email && !isSyntheticMobileEmail(user.email)
+      ? user.email
+      : 'Email not provided';
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <StatusBar style="dark" />
@@ -52,43 +69,132 @@ export default function AccountScreen() {
         <Text style={styles.headerTitle}>Account</Text>
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.guestCard}>
-          <BrandMonogram size="sm" />
-          <View style={styles.guestTextWrap}>
-            <Text style={styles.guestTitle}>Welcome to V2 BOUTIQUE</Text>
-            <Text style={styles.guestSubtitle}>
-              Guest preview mode. Sign in and profile features will be added in future stages.
-            </Text>
-          </View>
+      {isInitializing ? (
+        <View style={styles.centerLoading}>
+          <ActivityIndicator size="large" color={Colors.rosewood} />
+          <Text style={styles.loadingText}>Restoring your session...</Text>
         </View>
-
-        <Text style={styles.sectionLabel}>ACCOUNT SECTIONS</Text>
-
-        <View style={styles.menuCard}>
-          {ACCOUNT_PLACEHOLDERS.map((row, index) => (
-            <View
-              key={row.id}
-              style={[
-                styles.menuRow,
-                index < ACCOUNT_PLACEHOLDERS.length - 1 ? styles.menuRowBorder : null,
-              ]}
-            >
-              <View style={styles.menuIconWrap}>
-                <Ionicons name={row.icon} size={19} color={Colors.obsidian} />
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          {isAuthenticated && user ? (
+            <View style={styles.profileCard}>
+              <View style={styles.avatarCircle}>
+                <Text style={styles.avatarInitial}>
+                  {user.name.charAt(0).toUpperCase()}
+                </Text>
               </View>
-              <View style={styles.menuTextWrap}>
-                <Text style={styles.menuLabel}>{row.label}</Text>
-                <Text style={styles.menuHint}>{row.hint}</Text>
+              <View style={styles.profileInfo}>
+                <Text style={styles.profileName} numberOfLines={1}>
+                  {user.name}
+                </Text>
+                <Text style={styles.profileMeta} numberOfLines={1}>
+                  {user.mobile_number || 'Mobile not set'}
+                </Text>
+                <Text style={styles.profileMeta} numberOfLines={1}>
+                  {displayEmail}
+                </Text>
               </View>
-              <Ionicons name="chevron-forward" size={16} color={Colors.mutedText} />
             </View>
-          ))}
-        </View>
-      </ScrollView>
+          ) : (
+            <View style={styles.guestCard}>
+              <View style={styles.guestTop}>
+                <BrandMonogram size="sm" />
+                <View style={styles.guestTextWrap}>
+                  <Text style={styles.guestTitle}>Welcome to V2 BOUTIQUE</Text>
+                  <Text style={styles.guestSubtitle}>
+                    Sign in to access your wishlist, shopping cart, and orders.
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.authButtonsRow}>
+                <Pressable
+                  onPress={() => router.push('/auth/login')}
+                  style={({ pressed }) => [
+                    styles.loginBtn,
+                    pressed ? styles.btnPressed : null,
+                  ]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.loginBtnText}>LOGIN</Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => router.push('/auth/signup')}
+                  style={({ pressed }) => [
+                    styles.signupBtn,
+                    pressed ? styles.btnPressed : null,
+                  ]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.signupBtnText}>SIGN UP</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+
+          <Text style={styles.sectionLabel}>ACCOUNT SECTIONS</Text>
+
+          <View style={styles.menuCard}>
+            {ACCOUNT_PLACEHOLDERS.map((row, index) => (
+              <Pressable
+                key={row.id}
+                onPress={
+                  row.id === 'orders' ? () => router.push('/orders') : undefined
+                }
+                style={[
+                  styles.menuRow,
+                  index < ACCOUNT_PLACEHOLDERS.length - 1
+                    ? styles.menuRowBorder
+                    : null,
+                ]}
+              >
+                <View style={styles.menuIconWrap}>
+                  <Ionicons name={row.icon} size={19} color={Colors.obsidian} />
+                </View>
+                <View style={styles.menuTextWrap}>
+                  <Text style={styles.menuLabel}>{row.label}</Text>
+                  <Text style={styles.menuHint}>{row.hint}</Text>
+                </View>
+                <Ionicons
+                  name="chevron-forward"
+                  size={16}
+                  color={Colors.mutedText}
+                />
+              </Pressable>
+            ))}
+          </View>
+
+          {isAuthenticated ? (
+            <Pressable
+              onPress={() => void logout()}
+              disabled={isMutating}
+              style={({ pressed }) => [
+                styles.logoutBtn,
+                isMutating ? styles.btnDisabled : null,
+                pressed && !isMutating ? styles.btnPressed : null,
+              ]}
+              accessibilityRole="button"
+            >
+              {isMutating ? (
+                <ActivityIndicator size="small" color={Colors.rosewood} />
+              ) : (
+                <>
+                  <Ionicons
+                    name="log-out-outline"
+                    size={18}
+                    color={Colors.rosewood}
+                  />
+                  <Text style={styles.logoutText}>LOGOUT</Text>
+                </>
+              )}
+            </Pressable>
+          ) : null}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
@@ -109,10 +215,21 @@ const styles = StyleSheet.create({
     ...Typography.heading,
     color: Colors.obsidian,
   },
+  centerLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.md,
+  },
+  loadingText: {
+    ...Typography.body,
+    color: Colors.slate,
+  },
   scrollContent: {
     padding: Spacing.lg,
+    paddingBottom: Spacing.xxl,
   },
-  guestCard: {
+  profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: Colors.warmWhite,
@@ -122,6 +239,46 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
     gap: Spacing.md,
     marginBottom: Spacing.xl,
+  },
+  avatarCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitial: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: Colors.champagne,
+  },
+  profileInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  profileName: {
+    ...Typography.subheading,
+    color: Colors.obsidian,
+    marginBottom: 2,
+  },
+  profileMeta: {
+    ...Typography.body,
+    color: Colors.slate,
+  },
+  guestCard: {
+    backgroundColor: Colors.warmWhite,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    padding: Spacing.lg,
+    marginBottom: Spacing.xl,
+    gap: Spacing.lg,
+  },
+  guestTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
   },
   guestTextWrap: {
     flex: 1,
@@ -135,6 +292,40 @@ const styles = StyleSheet.create({
   guestSubtitle: {
     ...Typography.body,
     color: Colors.slate,
+  },
+  authButtonsRow: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+  },
+  loginBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 8,
+    backgroundColor: Colors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loginBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 1,
+    color: Colors.warmWhite,
+  },
+  signupBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 8,
+    backgroundColor: Colors.warmWhite,
+    borderWidth: 1,
+    borderColor: Colors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  signupBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 1,
+    color: Colors.obsidian,
   },
   sectionLabel: {
     ...Typography.caption,
@@ -179,5 +370,29 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.slate,
     marginTop: 1,
+  },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    marginTop: Spacing.xl,
+    height: 46,
+    borderRadius: 10,
+    backgroundColor: Colors.rosewoodSoft,
+    borderWidth: 1,
+    borderColor: Colors.rosewood,
+  },
+  logoutText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 1,
+    color: Colors.rosewood,
+  },
+  btnDisabled: {
+    opacity: 0.6,
+  },
+  btnPressed: {
+    opacity: 0.85,
   },
 });

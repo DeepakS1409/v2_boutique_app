@@ -5,6 +5,7 @@ import type { ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Colors } from '@/constants/theme';
+import { useCartWishlist } from '@/contexts/CartWishlistContext';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -23,6 +24,7 @@ function renderTabIcon(activeName: IoniconName, inactiveName: IoniconName) {
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const { cartCount, wishlistCount } = useCartWishlist();
   const bottomInset = Math.max(insets.bottom, 6);
 
   return (
@@ -43,6 +45,12 @@ export default function TabsLayout() {
           fontSize: 10,
           fontWeight: '600',
           letterSpacing: 0.2,
+        },
+        tabBarBadgeStyle: {
+          backgroundColor: Colors.rosewood,
+          color: Colors.warmWhite,
+          fontSize: 10,
+          fontWeight: '700',
         },
       }}
     >
@@ -65,6 +73,7 @@ export default function TabsLayout() {
         options={{
           title: 'Wishlist',
           tabBarIcon: renderTabIcon('heart', 'heart-outline'),
+          tabBarBadge: wishlistCount > 0 ? wishlistCount : undefined,
         }}
       />
       <Tabs.Screen
@@ -72,6 +81,7 @@ export default function TabsLayout() {
         options={{
           title: 'Cart',
           tabBarIcon: renderTabIcon('bag', 'bag-outline'),
+          tabBarBadge: cartCount > 0 ? cartCount : undefined,
         }}
       />
       <Tabs.Screen

@@ -1,0 +1,760 @@
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { AuthGuardView } from '@/components/AuthGuardView';
+import { EmptyStateView } from '@/components/EmptyStateView';
+import { resolveImageUrl } from '@/constants/api';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useAuth } from '@/contexts/AuthContext';
+import { useCartWishlist } from '@/contexts/CartWishlistContext';
+import {
+  ApiError,
+  fetchSavedAddresses,
+  fetchStoreSettings,
+  placeOrderApi,
+} from '@/services';
+import {
+  DeliveryAddressInput,
+  PlaceOrderResponseData,
+  StoreSettings,
+} from '@/types/order';
+import { formatPrice } from '@/utils/formatters';
+import { openWhatsAppOrder } from '@/utils/whatsapp';
+
+function createIdempotencyKey(): string {
+  return `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export default function CheckoutScreen() {
+  const { user, token } = useAuth();
+  const { cartItems, cartSubtotal, refreshAll } = useCartWishlist();
+
+  const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
+  const [address, setAddress] = useState<DeliveryAddressInput>({
+    fullName: user?.name || '',
+    mobileNumber: (user?.mobile_number || '').replace(/\D/g, '').slice(-10),
+    houseFlat: '',
+    street: '',
+    area: '',
+    city: '',
+    state: '',
+    pinCode: '',
+  });
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [placedOrder, setPlacedOrder] = useState<PlaceOrderResponseData | null>(
+    null
+  );
+  const [whatsAppOpened, setWhatsAppOpened] = useState(false);
+
+  const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const settings = await fetchStoreSettings(controller.signal);
+          setStoreSettings(settings);
+        } catch {
+          // Non-blocking: fallback boutique name is used if settings fail.
+        }
+
+        if (token) {
+          try {
+            const addresses = await fetchSavedAddresses(token, controller.signal);
+            const preferred =
+              addresses.find((a) => a.is_default) ?? addresses[0];
+            if (preferred) {
+              setAddress((prev) => ({
+                fullName: preferred.fullName || preferred.full_name || prev.fullName,
+                mobileNumber: (
+                  preferred.mobileNumber ||
+                  preferred.mobile_number ||
+                  prev.mobileNumber
+                )
+                  .replace(/\D/g, '')
+                  .slice(-10),
+                houseFlat: preferred.houseFlat || preferred.house_flat || '',
+                street: preferred.street || '',
+                area: preferred.area || '',
+                city: preferred.city || '',
+                state: preferred.state || '',
+                pinCode: preferred.pinCode || preferred.pin_code || '',
+              }));
+            }
+          } catch {
+            // Non-blocking: customer can enter address manually.
+          }
+        }
+      })();
+    }, 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [token]);
+
+  const updateField = (field: keyof DeliveryAddressInput, value: string) => {
+    setAddress((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const validateAddress = (): string | null => {
+    if (!address.fullName.trim()) return 'Please enter recipient full name.';
+    const digits = address.mobileNumber.replace(/\D/g, '');
+    if (!/^[6-9]\d{9}$/.test(digits)) {
+      return 'Please enter a valid 10-digit Indian mobile number.';
+    }
+    if (!address.houseFlat.trim()) return 'Please enter House / Flat No.';
+    if (!address.street.trim()) return 'Please enter Street / Road.';
+    if (!address.area.trim()) return 'Please enter Area / Locality.';
+    if (!address.city.trim()) return 'Please enter City.';
+    if (!address.state.trim()) return 'Please enter State.';
+    if (!/^\d{6}$/.test(address.pinCode.trim())) {
+      return 'Please enter a valid 6-digit PIN code.';
+    }
+    return null;
+  };
+
+  const handlePlaceOrder = async () => {
+    if (submittingRef.current || !token) return;
+    setErrorMessage(null);
+
+    const validationError = validateAddress();
+    if (validationError) {
+      setErrorMessage(validationError);
+      return;
+    }
+
+    if (cartItems.length === 0) {
+      setErrorMessage('Your cart is empty.');
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmitting(true);
+
+    try {
+      const result = await placeOrderApi(token, {
+        address: {
+          ...address,
+          fullName: address.fullName.trim(),
+          mobileNumber: address.mobileNumber.replace(/\D/g, '').slice(-10),
+          houseFlat: address.houseFlat.trim(),
+          street: address.street.trim(),
+          area: address.area.trim(),
+          city: address.city.trim(),
+          state: address.state.trim(),
+          pinCode: address.pinCode.trim(),
+        },
+        items: cartItems.map((item) => ({
+          product_id: item.productId,
+          slug: item.slug || undefined,
+          size: item.size,
+          colour: item.colour,
+          quantity: item.quantity,
+        })),
+        paymentMethod: 'whatsapp',
+        idempotencyKey: idempotencyKeyRef.current,
+        isBuyNow: false,
+      });
+
+      setPlacedOrder(result);
+      await refreshAll();
+
+      const opened = await openWhatsAppOrder(
+        result.order,
+        storeSettings?.contactPhone,
+        storeSettings?.boutiqueName || 'V2 BOUTIQUE'
+      );
+      setWhatsAppOpened(opened);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof ApiError
+          ? error.message
+          : 'Unable to place order. Please try again.'
+      );
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <StatusBar style="dark" />
+
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => router.back()}
+          style={styles.backBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="arrow-back" size={20} color={Colors.obsidian} />
+        </Pressable>
+        <Text style={styles.headerTitle}>
+          {placedOrder ? 'Order Confirmation' : 'Checkout'}
+        </Text>
+        <View style={styles.headerSpacer} />
+      </View>
+
+      <AuthGuardView featureName="Checkout" redirect="/checkout">
+        {placedOrder ? (
+          <ScrollView contentContainerStyle={styles.scrollContent}>
+            <View style={styles.successCard}>
+              <View style={styles.successIcon}>
+                <Ionicons
+                  name="checkmark-circle"
+                  size={44}
+                  color={Colors.champagne}
+                />
+              </View>
+              <Text style={styles.successTitle}>Order Created</Text>
+              <Text style={styles.orderNumberText}>
+                Order ID: {placedOrder.orderNumber}
+              </Text>
+              <Text style={styles.statusMeta}>
+                Order Status: {placedOrder.orderStatus} · Payment Status:{' '}
+                {placedOrder.paymentStatus}
+              </Text>
+              <Text style={styles.totalConfirm}>
+                Total Amount: {formatPrice(placedOrder.totalAmount, 'USD')}
+              </Text>
+
+              <View style={styles.whatsAppBox}>
+                <Text style={styles.whatsAppInfo}>
+                  {whatsAppOpened
+                    ? 'WhatsApp was opened with your prefilled order details. Please press Send in WhatsApp to complete your message.'
+                    : 'Your order is saved safely. WhatsApp could not be opened automatically—use the button below to open WhatsApp and manually send your order details.'}
+                </Text>
+              </View>
+
+              <Pressable
+                onPress={() =>
+                  void openWhatsAppOrder(
+                    placedOrder.order,
+                    storeSettings?.contactPhone,
+                    storeSettings?.boutiqueName || 'V2 BOUTIQUE'
+                  )
+                }
+                style={styles.whatsAppBtn}
+                accessibilityRole="button"
+              >
+                <Ionicons
+                  name="logo-whatsapp"
+                  size={18}
+                  color={Colors.warmWhite}
+                />
+                <Text style={styles.whatsAppBtnText}>OPEN WHATSAPP</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.replace('/orders')}
+                style={styles.ordersBtn}
+                accessibilityRole="button"
+              >
+                <Text style={styles.ordersBtnText}>VIEW MY ORDERS</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        ) : cartItems.length === 0 ? (
+          <EmptyStateView
+            icon="bag-outline"
+            title="Your Cart is Empty"
+            subtitle="Add products to your cart before proceeding to checkout."
+            ctaLabel="Browse Products"
+            onCtaPress={() => router.replace('/(tabs)')}
+          />
+        ) : (
+          <KeyboardAvoidingView
+            style={styles.flex}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <ScrollView
+              contentContainerStyle={styles.scrollContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {errorMessage ? (
+                <View style={styles.errorBanner}>
+                  <Ionicons
+                    name="alert-circle"
+                    size={18}
+                    color={Colors.rosewood}
+                  />
+                  <Text style={styles.errorText}>{errorMessage}</Text>
+                </View>
+              ) : null}
+
+              <Text style={styles.sectionLabel}>ORDER ITEMS ({cartItems.length})</Text>
+              <View style={styles.card}>
+                {cartItems.map((item, idx) => {
+                  const uri = resolveImageUrl(item.image);
+                  return (
+                    <View
+                      key={`${item.productId}-${item.size}-${item.colour}`}
+                      style={[
+                        styles.itemRow,
+                        idx < cartItems.length - 1 ? styles.rowBorder : null,
+                      ]}
+                    >
+                      <View style={styles.thumb}>
+                        {uri ? (
+                          <Image
+                            source={{ uri }}
+                            style={styles.thumbImg}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <Ionicons
+                            name="shirt-outline"
+                            size={18}
+                            color={Colors.slate}
+                          />
+                        )}
+                      </View>
+                      <View style={styles.itemInfo}>
+                        <Text style={styles.itemName} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <Text style={styles.itemMeta} numberOfLines={1}>
+                          Size: {item.size} · Colour: {item.colour} · Qty:{' '}
+                          {item.quantity}
+                        </Text>
+                      </View>
+                      <Text style={styles.itemPrice}>
+                        {formatPrice((item.price ?? 0) * item.quantity, 'USD')}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.sectionLabel}>DELIVERY DETAILS</Text>
+              <View style={styles.card}>
+                <Text style={styles.fieldLabel}>Full Name</Text>
+                <TextInput
+                  style={styles.input}
+                  value={address.fullName}
+                  onChangeText={(v) => updateField('fullName', v)}
+                  placeholder="Recipient full name"
+                  placeholderTextColor={Colors.mutedText}
+                />
+
+                <Text style={styles.fieldLabel}>Mobile Number</Text>
+                <TextInput
+                  style={styles.input}
+                  value={address.mobileNumber}
+                  onChangeText={(v) =>
+                    updateField('mobileNumber', v.replace(/\D/g, '').slice(0, 10))
+                  }
+                  placeholder="10-digit Indian mobile number"
+                  placeholderTextColor={Colors.mutedText}
+                  keyboardType="phone-pad"
+                  maxLength={10}
+                />
+
+                <Text style={styles.fieldLabel}>House / Flat No.</Text>
+                <TextInput
+                  style={styles.input}
+                  value={address.houseFlat}
+                  onChangeText={(v) => updateField('houseFlat', v)}
+                  placeholder="House / Flat / Building"
+                  placeholderTextColor={Colors.mutedText}
+                />
+
+                <Text style={styles.fieldLabel}>Street / Road</Text>
+                <TextInput
+                  style={styles.input}
+                  value={address.street}
+                  onChangeText={(v) => updateField('street', v)}
+                  placeholder="Street or landmark"
+                  placeholderTextColor={Colors.mutedText}
+                />
+
+                <Text style={styles.fieldLabel}>Area / Locality</Text>
+                <TextInput
+                  style={styles.input}
+                  value={address.area}
+                  onChangeText={(v) => updateField('area', v)}
+                  placeholder="Area or locality"
+                  placeholderTextColor={Colors.mutedText}
+                />
+
+                <View style={styles.twoCol}>
+                  <View style={styles.halfCol}>
+                    <Text style={styles.fieldLabel}>City</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={address.city}
+                      onChangeText={(v) => updateField('city', v)}
+                      placeholder="City"
+                      placeholderTextColor={Colors.mutedText}
+                    />
+                  </View>
+                  <View style={styles.halfCol}>
+                    <Text style={styles.fieldLabel}>State</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={address.state}
+                      onChangeText={(v) => updateField('state', v)}
+                      placeholder="State"
+                      placeholderTextColor={Colors.mutedText}
+                    />
+                  </View>
+                </View>
+
+                <Text style={styles.fieldLabel}>PIN Code</Text>
+                <TextInput
+                  style={styles.input}
+                  value={address.pinCode}
+                  onChangeText={(v) =>
+                    updateField('pinCode', v.replace(/\D/g, '').slice(0, 6))
+                  }
+                  placeholder="6-digit PIN code"
+                  placeholderTextColor={Colors.mutedText}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                />
+              </View>
+
+              <Text style={styles.sectionLabel}>PRICE SUMMARY</Text>
+              <View style={styles.card}>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Items Subtotal</Text>
+                  <Text style={styles.summaryValue}>
+                    {formatPrice(cartSubtotal, 'USD')}
+                  </Text>
+                </View>
+                <View style={[styles.summaryRow, styles.totalRow]}>
+                  <Text style={styles.totalLabel}>Order Total</Text>
+                  <Text style={styles.totalValue}>
+                    {formatPrice(cartSubtotal, 'USD')}
+                  </Text>
+                </View>
+                <Text style={styles.paymentNote}>
+                  Payment remains Pending until verified by V2 BOUTIQUE via WhatsApp.
+                </Text>
+              </View>
+            </ScrollView>
+
+            <View style={styles.bottomBar}>
+              <Pressable
+                onPress={() => void handlePlaceOrder()}
+                disabled={submitting}
+                style={({ pressed }) => [
+                  styles.proceedBtn,
+                  submitting ? styles.btnDisabled : null,
+                  pressed && !submitting ? styles.btnPressed : null,
+                ]}
+                accessibilityRole="button"
+              >
+                {submitting ? (
+                  <ActivityIndicator size="small" color={Colors.warmWhite} />
+                ) : (
+                  <Text style={styles.proceedBtnText}>PROCEED TO PAYMENT</Text>
+                )}
+              </Pressable>
+            </View>
+          </KeyboardAvoidingView>
+        )}
+      </AuthGuardView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: Colors.ivory,
+  },
+  flex: {
+    flex: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    backgroundColor: Colors.warmWhite,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.surfaceSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    ...Typography.subheading,
+    color: Colors.obsidian,
+  },
+  headerSpacer: {
+    width: 36,
+  },
+  scrollContent: {
+    padding: Spacing.lg,
+    paddingBottom: Spacing.xxl,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.rosewoodSoft,
+    borderWidth: 1,
+    borderColor: Colors.rosewood,
+    borderRadius: 8,
+    padding: Spacing.md,
+    marginBottom: Spacing.md,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.rosewood,
+  },
+  sectionLabel: {
+    ...Typography.caption,
+    color: Colors.slate,
+    marginBottom: Spacing.sm,
+    marginTop: Spacing.sm,
+  },
+  card: {
+    backgroundColor: Colors.warmWhite,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    padding: Spacing.md,
+    marginBottom: Spacing.md,
+  },
+  itemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.sm,
+  },
+  rowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  thumb: {
+    width: 44,
+    height: 52,
+    borderRadius: 6,
+    backgroundColor: Colors.surfaceSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  thumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  itemInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  itemName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.obsidian,
+  },
+  itemMeta: {
+    fontSize: 11,
+    color: Colors.slate,
+    marginTop: 2,
+  },
+  itemPrice: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.obsidian,
+  },
+  fieldLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.obsidian,
+    marginBottom: 4,
+    marginTop: Spacing.sm,
+  },
+  input: {
+    backgroundColor: Colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    paddingHorizontal: Spacing.md,
+    height: 40,
+    fontSize: 13,
+    color: Colors.obsidian,
+  },
+  twoCol: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+  },
+  halfCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
+  },
+  summaryLabel: {
+    ...Typography.body,
+    color: Colors.slate,
+  },
+  summaryValue: {
+    ...Typography.body,
+    fontWeight: '600',
+    color: Colors.obsidian,
+  },
+  totalRow: {
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    paddingTop: Spacing.sm,
+    marginBottom: Spacing.sm,
+  },
+  totalLabel: {
+    ...Typography.subheading,
+    color: Colors.obsidian,
+  },
+  totalValue: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: Colors.obsidian,
+  },
+  paymentNote: {
+    fontSize: 11,
+    color: Colors.slate,
+  },
+  bottomBar: {
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
+    backgroundColor: Colors.warmWhite,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  proceedBtn: {
+    height: 46,
+    borderRadius: 8,
+    backgroundColor: Colors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  proceedBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 1,
+    color: Colors.warmWhite,
+  },
+  btnDisabled: {
+    opacity: 0.65,
+  },
+  btnPressed: {
+    opacity: 0.9,
+  },
+  successCard: {
+    backgroundColor: Colors.warmWhite,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    padding: Spacing.xl,
+    alignItems: 'center',
+  },
+  successIcon: {
+    marginBottom: Spacing.md,
+  },
+  successTitle: {
+    ...Typography.heading,
+    fontSize: 20,
+    color: Colors.obsidian,
+    marginBottom: 4,
+  },
+  orderNumberText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.rosewood,
+    marginBottom: Spacing.xs,
+  },
+  statusMeta: {
+    fontSize: 12,
+    color: Colors.slate,
+    marginBottom: Spacing.sm,
+    textAlign: 'center',
+  },
+  totalConfirm: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.obsidian,
+    marginBottom: Spacing.lg,
+  },
+  whatsAppBox: {
+    backgroundColor: Colors.champagneLight,
+    borderWidth: 1,
+    borderColor: Colors.champagneMuted,
+    borderRadius: 8,
+    padding: Spacing.md,
+    marginBottom: Spacing.lg,
+    width: '100%',
+  },
+  whatsAppInfo: {
+    ...Typography.body,
+    color: Colors.obsidian,
+    textAlign: 'center',
+  },
+  whatsAppBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    width: '100%',
+    height: 44,
+    borderRadius: 8,
+    backgroundColor: '#1E8E5A',
+    marginBottom: Spacing.md,
+  },
+  whatsAppBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    color: Colors.warmWhite,
+  },
+  ordersBtn: {
+    width: '100%',
+    height: 44,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ordersBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    color: Colors.obsidian,
+  },
+});

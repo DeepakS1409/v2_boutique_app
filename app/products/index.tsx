@@ -18,10 +18,12 @@ import { EmptyStateView } from '@/components/EmptyStateView';
 import { ErrorStateView } from '@/components/ErrorStateView';
 import { ProductCard } from '@/components/ProductCard';
 import { ProductSkeletonGrid } from '@/components/ProductSkeleton';
+import { SampleDataBanner } from '@/components/SampleDataBanner';
 import { SearchBar } from '@/components/SearchBar';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import { ApiError, fetchProducts } from '@/services';
 import { ApiProduct } from '@/types/api';
+import { getSampleProductsPage, isSampleModeEnabled } from '@/utils/sampleFallback';
 
 type SortOption = 'recommended' | 'newest' | 'price_asc' | 'price_desc';
 
@@ -43,6 +45,7 @@ export default function ProductListingScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   const loadingMoreRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -75,23 +78,54 @@ export default function ProductListingScreen() {
             category: params.category,
             q: activeQuery || undefined,
             sort: params.sort ?? 'recommended',
-            in_stock: true,
           },
           controller.signal
         );
 
-        setProducts((prev) =>
-          targetPage === 1 ? res.data : [...prev, ...res.data]
-        );
-        setPage(res.meta.current_page);
-        setLastPage(res.meta.last_page);
+        if (targetPage === 1 && res.data.length === 0 && isSampleModeEnabled()) {
+          const sampleRes = getSampleProductsPage({
+            page: 1,
+            per_page: 10,
+            category: params.category,
+            q: activeQuery || undefined,
+            sort: params.sort ?? 'recommended',
+          });
+          setProducts(sampleRes.data);
+          setPage(sampleRes.meta.current_page);
+          setLastPage(sampleRes.meta.last_page);
+          setUsingSampleData(true);
+        } else {
+          setProducts((prev) =>
+            targetPage === 1 ? res.data : [...prev, ...res.data]
+          );
+          setPage(res.meta.current_page);
+          setLastPage(res.meta.last_page);
+          if (targetPage === 1) setUsingSampleData(false);
+        }
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') return;
-        setErrorMessage(
-          error instanceof ApiError
-            ? error.message
-            : 'Unable to load products.'
-        );
+        if (isSampleModeEnabled()) {
+          const sampleRes = getSampleProductsPage({
+            page: targetPage,
+            per_page: 10,
+            category: params.category,
+            q: activeQuery || undefined,
+            sort: params.sort ?? 'recommended',
+          });
+          setProducts((prev) =>
+            targetPage === 1 ? sampleRes.data : [...prev, ...sampleRes.data]
+          );
+          setPage(sampleRes.meta.current_page);
+          setLastPage(sampleRes.meta.last_page);
+          setUsingSampleData(true);
+          setErrorMessage(null);
+        } else {
+          setErrorMessage(
+            error instanceof ApiError
+              ? error.message
+              : 'Unable to load products.'
+          );
+        }
       } finally {
         loadingMoreRef.current = false;
         setLoading(false);
@@ -191,6 +225,9 @@ export default function ProductListingScreen() {
               }
             />
           )}
+          ListHeaderComponent={
+            usingSampleData ? <SampleDataBanner /> : undefined
+          }
           ListEmptyComponent={
             <EmptyStateView
               icon="search-outline"

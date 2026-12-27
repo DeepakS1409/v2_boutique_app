@@ -15,10 +15,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorStateView } from '@/components/ErrorStateView';
+import { SampleDataBanner } from '@/components/SampleDataBanner';
 import { SearchBar } from '@/components/SearchBar';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import { ApiError, fetchCategories } from '@/services';
 import { ApiCategory } from '@/types/api';
+import { getSampleCategories, isSampleModeEnabled } from '@/utils/sampleFallback';
 
 export default function CategoriesScreen() {
   const { width } = useWindowDimensions();
@@ -27,6 +29,7 @@ export default function CategoriesScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [usingSampleData, setUsingSampleData] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const cardWidth = Math.floor((width - Spacing.lg * 2 - Spacing.md) / 2);
@@ -46,14 +49,26 @@ export default function CategoriesScreen() {
 
     try {
       const data = await fetchCategories(controller.signal);
-      setCategories(data);
+      if (data.length === 0 && isSampleModeEnabled()) {
+        setCategories(getSampleCategories());
+        setUsingSampleData(true);
+      } else {
+        setCategories(data);
+        setUsingSampleData(false);
+      }
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
-      setErrorMessage(
-        error instanceof ApiError
-          ? error.message
-          : 'Unable to load categories.'
-      );
+      if (isSampleModeEnabled()) {
+        setCategories(getSampleCategories());
+        setUsingSampleData(true);
+        setErrorMessage(null);
+      } else {
+        setErrorMessage(
+          error instanceof ApiError
+            ? error.message
+            : 'Unable to load categories.'
+        );
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -123,7 +138,9 @@ export default function CategoriesScreen() {
             </Text>
           </View>
         ) : (
-          <View style={styles.grid}>
+          <>
+            {usingSampleData ? <SampleDataBanner /> : null}
+            <View style={styles.grid}>
             {filteredCategories.map((category) => (
               <Pressable
                 key={category.id}
@@ -153,6 +170,7 @@ export default function CategoriesScreen() {
               </Pressable>
             ))}
           </View>
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
