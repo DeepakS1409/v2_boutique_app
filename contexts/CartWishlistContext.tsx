@@ -21,7 +21,6 @@ import {
 } from '@/services';
 import { ApiProduct } from '@/types/api';
 import { CartItem } from '@/types/cart';
-import { isSampleProduct } from '@/utils/sampleFallback';
 
 interface AddToCartOptions {
   size?: string | null;
@@ -33,6 +32,7 @@ interface CartWishlistContextValue {
   cartItems: CartItem[];
   wishlistIds: string[];
   wishlistProducts: ApiProduct[];
+  productStockMap: Record<string, number>;
   cartCount: number;
   wishlistCount: number;
   cartSubtotal: number;
@@ -41,6 +41,7 @@ interface CartWishlistContextValue {
   errorMessage: string | null;
   refreshAll: () => Promise<void>;
   isInWishlist: (productId: string) => boolean;
+  getMaxCartQuantity: (item: CartItem) => number;
   addToCart: (product: ApiProduct, options?: AddToCartOptions) => Promise<void>;
   updateCartQuantity: (item: CartItem, quantity: number) => Promise<void>;
   removeFromCart: (item: CartItem) => Promise<void>;
@@ -64,21 +65,30 @@ export function CartWishlistProvider({
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
   const [wishlistProducts, setWishlistProducts] = useState<ApiProduct[]>([]);
+  const [productStockMap, setProductStockMap] = useState<Record<string, number>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const mutatingRef = useRef(false);
 
-  const resolveWishlistProducts = useCallback(
-    async (ids: string[], signal?: AbortSignal) => {
-      if (ids.length === 0) {
+  const syncProductMetadata = useCallback(
+    async (ids: string[], cart: CartItem[], signal?: AbortSignal) => {
+      if (ids.length === 0 && cart.length === 0) {
         setWishlistProducts([]);
+        setProductStockMap({});
         return;
       }
 
       const res = await fetchProducts({ per_page: 50 }, signal);
       const byId = new Map(res.data.map((p) => [p.id, p]));
+      const stockMap: Record<string, number> = {};
+      res.data.forEach((p) => {
+        stockMap[p.id] = p.stock_quantity;
+      });
+      setProductStockMap(stockMap);
+
       const matched = ids
         .map((id) => byId.get(id))
         .filter((p): p is ApiProduct => Boolean(p));
@@ -104,13 +114,35 @@ export function CartWishlistProvider({
     setErrorMessage(null);
 
     try {
-      const [cartData, wishIds] = await Promise.all([
+      const [cartResult, wishResult] = await Promise.allSettled([
         fetchCart(token, controller.signal),
         fetchWishlistIds(token, controller.signal),
       ]);
-      setCartItems(cartData);
-      setWishlistIds(wishIds);
-      await resolveWishlistProducts(wishIds, controller.signal);
+
+      const nextCart =
+        cartResult.status === 'fulfilled' ? cartResult.value : [];
+      const nextWishIds =
+        wishResult.status === 'fulfilled' ? wishResult.value : [];
+
+      if (cartResult.status === 'fulfilled') {
+        setCartItems(nextCart);
+      }
+      if (wishResult.status === 'fulfilled') {
+        setWishlistIds(nextWishIds);
+      }
+      if (cartResult.status === 'fulfilled' || wishResult.status === 'fulfilled') {
+        await syncProductMetadata(nextWishIds, nextCart, controller.signal);
+      }
+
+      if (cartResult.status === 'rejected' && wishResult.status === 'rejected') {
+        const err = cartResult.reason;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setErrorMessage(
+          err instanceof ApiError
+            ? err.message
+            : 'Unable to sync cart and wishlist.'
+        );
+      }
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
       setErrorMessage(
@@ -121,7 +153,7 @@ export function CartWishlistProvider({
     } finally {
       setIsLoading(false);
     }
-  }, [isAuthenticated, token, resolveWishlistProducts]);
+  }, [isAuthenticated, token, syncProductMetadata]);
 
   // Clear in-memory state on logout or account switch, then load new user's data.
   useEffect(() => {
@@ -153,11 +185,6 @@ export function CartWishlistProvider({
 
   const addToCart = useCallback(
     async (product: ApiProduct, options: AddToCartOptions = {}) => {
-      if (isSampleProduct(product)) {
-        throw new Error(
-          'Sample products are for UI preview only and cannot be added to the real cart.'
-        );
-      }
       if (!token) {
         throw new Error('Please sign in to add items to your cart.');
       }
@@ -214,11 +241,27 @@ export function CartWishlistProvider({
     [token, cartItems]
   );
 
+  const getMaxCartQuantity = useCallback(
+    (item: CartItem) => {
+      const stock = productStockMap[item.productId];
+      if (typeof stock === 'number' && stock > 0) {
+        return Math.min(10, stock);
+      }
+      return 10;
+    },
+    [productStockMap]
+  );
+
   const updateCartQuantity = useCallback(
     async (item: CartItem, quantity: number) => {
-      if (!token) return;
-      const clamped = Math.min(10, Math.max(1, quantity));
+      if (!token || mutatingRef.current) return;
+      const maxAllowed = getMaxCartQuantity(item);
+      if (quantity > maxAllowed) {
+        throw new Error(`Only ${maxAllowed} available in stock.`);
+      }
+      const clamped = Math.min(maxAllowed, Math.max(1, quantity));
 
+      mutatingRef.current = true;
       setIsMutating(true);
       try {
         await upsertCartItem(token, {
@@ -237,10 +280,11 @@ export function CartWishlistProvider({
           )
         );
       } finally {
+        mutatingRef.current = false;
         setIsMutating(false);
       }
     },
-    [token]
+    [token, getMaxCartQuantity]
   );
 
   const removeFromCart = useCallback(
@@ -273,11 +317,6 @@ export function CartWishlistProvider({
 
   const toggleWishlist = useCallback(
     async (product: ApiProduct): Promise<boolean> => {
-      if (isSampleProduct(product)) {
-        throw new Error(
-          'Sample products are for UI preview only and cannot be saved to the real wishlist.'
-        );
-      }
       if (!token) {
         throw new Error('Please sign in to save items to your wishlist.');
       }
@@ -289,13 +328,13 @@ export function CartWishlistProvider({
           ? await removeFromWishlistApi(token, product.id)
           : await addToWishlistApi(token, product.id);
         setWishlistIds(nextIds);
-        await resolveWishlistProducts(nextIds);
+        await syncProductMetadata(nextIds, cartItems);
         return !currentlySaved;
       } finally {
         setIsMutating(false);
       }
     },
-    [token, wishlistIds, resolveWishlistProducts]
+    [token, wishlistIds, cartItems, syncProductMetadata]
   );
 
   const removeFromWishlist = useCallback(
@@ -345,6 +384,7 @@ export function CartWishlistProvider({
         cartItems,
         wishlistIds,
         wishlistProducts,
+        productStockMap,
         cartCount,
         wishlistCount: wishlistIds.length,
         cartSubtotal,
@@ -353,6 +393,7 @@ export function CartWishlistProvider({
         errorMessage,
         refreshAll,
         isInWishlist,
+        getMaxCartQuantity,
         addToCart,
         updateCartQuantity,
         removeFromCart,

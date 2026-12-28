@@ -11,7 +11,9 @@ import {
   fetchAuthenticatedUser,
   loginMobile,
   logoutAuthenticatedUser,
+  updateCustomerProfile,
 } from '@/services';
+import { UpdateProfilePayload } from '@/services/authService';
 import { AuthUser, LoginMobilePayload } from '@/types/auth';
 import {
   clearStoredToken,
@@ -27,6 +29,7 @@ interface AuthContextValue {
   isMutating: boolean;
   login: (payload: LoginMobilePayload) => Promise<AuthUser>;
   logout: () => Promise<void>;
+  updateProfile: (payload: UpdateProfilePayload) => Promise<AuthUser>;
   refreshSession: () => Promise<void>;
 }
 
@@ -113,6 +116,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [token]);
 
+  const updateProfile = useCallback(
+    async (payload: UpdateProfilePayload): Promise<AuthUser> => {
+      if (!token) {
+        throw new Error('Please sign in to update your profile.');
+      }
+      setIsMutating(true);
+      try {
+        const updated = await updateCustomerProfile(token, payload);
+        setUser(updated);
+        return updated;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [token]
+  );
+
   const refreshSession = useCallback(async () => {
     await restoreSession();
   }, [restoreSession]);
@@ -127,6 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isMutating,
         login,
         logout,
+        updateProfile,
         refreshSession,
       }}
     >

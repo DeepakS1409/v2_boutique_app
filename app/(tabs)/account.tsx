@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrandMonogram } from '@/components/BrandMonogram';
+import { EditProfileModal } from '@/components/EditProfileModal';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { isSyntheticMobileEmail } from '@/services';
@@ -36,8 +38,14 @@ const ACCOUNT_PLACEHOLDERS: AccountRow[] = [
   {
     id: 'addresses',
     label: 'Saved Addresses',
-    hint: 'Manage delivery addresses in upcoming stages',
+    hint: 'Manage your delivery addresses',
     icon: 'location-outline',
+  },
+  {
+    id: 'wishlist',
+    label: 'Wishlist',
+    hint: 'View your saved boutique pieces',
+    icon: 'heart-outline',
   },
   {
     id: 'preferences',
@@ -54,7 +62,26 @@ const ACCOUNT_PLACEHOLDERS: AccountRow[] = [
 ];
 
 export default function AccountScreen() {
-  const { user, isAuthenticated, isInitializing, isMutating, logout } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isInitializing,
+    isMutating,
+    logout,
+    updateProfile,
+  } = useAuth();
+  const [editModalVisible, setEditModalVisible] = useState(false);
+
+  const handleConfirmLogout = () => {
+    Alert.alert('Logout', 'Are you sure you want to log out of V2 BOUTIQUE?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Logout',
+        style: 'destructive',
+        onPress: () => void logout(),
+      },
+    ]);
+  };
 
   const displayEmail =
     user?.email && !isSyntheticMobileEmail(user.email)
@@ -97,6 +124,14 @@ export default function AccountScreen() {
                   {displayEmail}
                 </Text>
               </View>
+              <Pressable
+                onPress={() => setEditModalVisible(true)}
+                style={styles.editProfileBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Edit profile"
+              >
+                <Ionicons name="create-outline" size={18} color={Colors.obsidian} />
+              </Pressable>
             </View>
           ) : (
             <View style={styles.guestCard}>
@@ -143,7 +178,13 @@ export default function AccountScreen() {
               <Pressable
                 key={row.id}
                 onPress={
-                  row.id === 'orders' ? () => router.push('/orders') : undefined
+                  row.id === 'orders'
+                    ? () => router.push('/orders')
+                    : row.id === 'addresses'
+                      ? () => router.push('/addresses')
+                      : row.id === 'wishlist'
+                        ? () => router.push('/(tabs)/wishlist')
+                        : undefined
                 }
                 style={[
                   styles.menuRow,
@@ -170,7 +211,7 @@ export default function AccountScreen() {
 
           {isAuthenticated ? (
             <Pressable
-              onPress={() => void logout()}
+              onPress={handleConfirmLogout}
               disabled={isMutating}
               style={({ pressed }) => [
                 styles.logoutBtn,
@@ -195,6 +236,19 @@ export default function AccountScreen() {
           ) : null}
         </ScrollView>
       )}
+
+      {user ? (
+        <EditProfileModal
+          visible={editModalVisible}
+          user={user}
+          submitting={isMutating}
+          onSave={async (payload) => {
+            await updateProfile(payload);
+            setEditModalVisible(false);
+          }}
+          onClose={() => setEditModalVisible(false)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -265,6 +319,16 @@ const styles = StyleSheet.create({
   profileMeta: {
     ...Typography.body,
     color: Colors.slate,
+  },
+  editProfileBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   guestCard: {
     backgroundColor: Colors.warmWhite,

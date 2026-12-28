@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Pressable,
   RefreshControl,
@@ -31,9 +32,20 @@ export default function CartScreen() {
     isMutating,
     errorMessage,
     refreshAll,
+    getMaxCartQuantity,
     updateCartQuantity,
     removeFromCart,
   } = useCartWishlist();
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(() => {
+        void refreshAll();
+      }, 0);
+      return () => clearTimeout(timer);
+    }, [refreshAll])
+  );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -63,7 +75,7 @@ export default function CartScreen() {
             icon="bag-outline"
             title="Your Cart is Empty"
             subtitle="Add items from V2 BOUTIQUE product pages to see them here."
-            ctaLabel="Browse New Arrivals"
+            ctaLabel="Shop Now"
             onCtaPress={() => router.push('/(tabs)')}
           />
         ) : (
@@ -79,9 +91,19 @@ export default function CartScreen() {
               />
             }
           >
+            {actionFeedback ? (
+              <View style={styles.feedbackBanner}>
+                <Text style={styles.feedbackText}>{actionFeedback}</Text>
+                <Pressable onPress={() => setActionFeedback(null)} hitSlop={8}>
+                  <Ionicons name="close" size={16} color={Colors.slate} />
+                </Pressable>
+              </View>
+            ) : null}
+
             {cartItems.map((item) => {
               const imageUri = resolveImageUrl(item.image);
               const unitPrice = item.price ?? 0;
+              const maxQty = getMaxCartQuantity(item);
 
               return (
                 <View
@@ -124,15 +146,24 @@ export default function CartScreen() {
                     </Text>
 
                     <Text style={styles.itemPrice}>
+                      {formatPrice(unitPrice, 'USD')} × {item.quantity} ={' '}
                       {formatPrice(unitPrice * item.quantity, 'USD')}
                     </Text>
 
                     <View style={styles.actionsRow}>
                       <View style={styles.qtyControl}>
                         <Pressable
-                          onPress={() =>
-                            void updateCartQuantity(item, item.quantity - 1)
-                          }
+                          onPress={() => {
+                            setActionFeedback(null);
+                            void updateCartQuantity(item, item.quantity - 1).catch(
+                              (err) =>
+                                setActionFeedback(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to update quantity.'
+                                )
+                            );
+                          }}
                           disabled={item.quantity <= 1 || isMutating}
                           style={styles.qtyBtn}
                           accessibilityRole="button"
@@ -152,10 +183,18 @@ export default function CartScreen() {
                         <Text style={styles.qtyText}>{item.quantity}</Text>
 
                         <Pressable
-                          onPress={() =>
-                            void updateCartQuantity(item, item.quantity + 1)
-                          }
-                          disabled={item.quantity >= 10 || isMutating}
+                          onPress={() => {
+                            setActionFeedback(null);
+                            void updateCartQuantity(item, item.quantity + 1).catch(
+                              (err) =>
+                                setActionFeedback(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to update quantity.'
+                                )
+                            );
+                          }}
+                          disabled={item.quantity >= maxQty || isMutating}
                           style={styles.qtyBtn}
                           accessibilityRole="button"
                           accessibilityLabel="Increase quantity"
@@ -164,7 +203,7 @@ export default function CartScreen() {
                             name="add"
                             size={15}
                             color={
-                              item.quantity >= 10
+                              item.quantity >= maxQty
                                 ? Colors.mutedText
                                 : Colors.obsidian
                             }
@@ -173,7 +212,35 @@ export default function CartScreen() {
                       </View>
 
                       <Pressable
-                        onPress={() => void removeFromCart(item)}
+                        onPress={() => {
+                          Alert.alert(
+                            'Remove Item',
+                            `Remove "${item.name}" from your shopping cart?`,
+                            [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Remove',
+                                style: 'destructive',
+                                onPress: () => {
+                                  setActionFeedback(null);
+                                  void removeFromCart(item)
+                                    .then(() =>
+                                      setActionFeedback(
+                                        `Removed "${item.name}" from cart.`
+                                      )
+                                    )
+                                    .catch((err) =>
+                                      setActionFeedback(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Unable to remove item.'
+                                      )
+                                    );
+                                },
+                              },
+                            ]
+                          );
+                        }}
                         disabled={isMutating}
                         style={styles.removeBtn}
                         accessibilityRole="button"
@@ -249,6 +316,25 @@ const styles = StyleSheet.create({
   },
   padded: {
     padding: Spacing.lg,
+  },
+  feedbackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.champagneLight,
+    borderWidth: 1,
+    borderColor: Colors.champagneMuted,
+    borderRadius: 8,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    marginBottom: Spacing.md,
+    gap: Spacing.sm,
+  },
+  feedbackText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.obsidian,
   },
   scrollContent: {
     padding: Spacing.lg,

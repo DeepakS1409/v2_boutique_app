@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -18,7 +18,6 @@ import { ErrorStateView } from '@/components/ErrorStateView';
 import { ProductCard } from '@/components/ProductCard';
 import { ProductSkeletonGrid } from '@/components/ProductSkeleton';
 import { PromoCarousel } from '@/components/PromoCarousel';
-import { SampleDataBanner } from '@/components/SampleDataBanner';
 import { SearchBar } from '@/components/SearchBar';
 import { SectionHeader } from '@/components/SectionHeader';
 import { PROMO_BANNERS } from '@/constants/mockUiData';
@@ -31,12 +30,6 @@ import {
 } from '@/services';
 import { ApiCategory, ApiProduct } from '@/types/api';
 import { formatBrandHeading } from '@/utils/formatters';
-import {
-  getSampleCategories,
-  getSampleFeaturedProducts,
-  getSampleProductsPage,
-  isSampleModeEnabled,
-} from '@/utils/sampleFallback';
 
 export default function HomeScreen() {
   const { width } = useWindowDimensions();
@@ -50,10 +43,10 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [usingSampleData, setUsingSampleData] = useState(false);
 
   const inFlightRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const hasLoadedOnceRef = useRef(false);
 
   const cardWidth = Math.floor((width - Spacing.lg * 2 - Spacing.md) / 2);
 
@@ -76,41 +69,22 @@ export default function HomeScreen() {
     try {
       const [catsResult, newestResult, featuredResult] = await Promise.all([
         fetchCategories(controller.signal),
-        fetchProducts({ sort: 'newest', per_page: 4 }, controller.signal),
+        fetchProducts({ sort: 'newest', per_page: 8 }, controller.signal),
         fetchFeaturedProducts(4, controller.signal),
       ]);
 
-      const hasLiveProducts =
-        newestResult.data.length > 0 || featuredResult.length > 0;
-
-      if (!hasLiveProducts && isSampleModeEnabled()) {
-        setCategories(catsResult.length > 0 ? catsResult : getSampleCategories());
-        setNewArrivals(getSampleProductsPage({ sort: 'newest', per_page: 4 }).data);
-        setTrending(getSampleFeaturedProducts(4));
-        setUsingSampleData(true);
-      } else {
-        setCategories(catsResult);
-        setNewArrivals(newestResult.data);
-        setTrending(featuredResult);
-        setUsingSampleData(false);
-      }
+      setCategories(catsResult);
+      setNewArrivals(newestResult.data);
+      setTrending(featuredResult);
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         return;
       }
-      if (isSampleModeEnabled()) {
-        setCategories(getSampleCategories());
-        setNewArrivals(getSampleProductsPage({ sort: 'newest', per_page: 4 }).data);
-        setTrending(getSampleFeaturedProducts(4));
-        setUsingSampleData(true);
-        setErrorMessage(null);
-      } else {
-        const message =
-          error instanceof ApiError
-            ? error.message
-            : 'Unable to load products right now.';
-        setErrorMessage(message);
-      }
+      const message =
+        error instanceof ApiError
+          ? error.message
+          : 'Unable to load products right now.';
+      setErrorMessage(message);
     } finally {
       inFlightRef.current = false;
       setLoading(false);
@@ -120,6 +94,7 @@ export default function HomeScreen() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
+      hasLoadedOnceRef.current = true;
       void loadHomeData('initial');
     }, 0);
     return () => {
@@ -127,6 +102,16 @@ export default function HomeScreen() {
       abortRef.current?.abort();
     };
   }, [loadHomeData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasLoadedOnceRef.current) return;
+      const timer = setTimeout(() => {
+        void loadHomeData('refresh');
+      }, 0);
+      return () => clearTimeout(timer);
+    }, [loadHomeData])
+  );
 
   const handleSearchSubmit = () => {
     const trimmed = searchQuery.trim();
@@ -219,8 +204,6 @@ export default function HomeScreen() {
             </Pressable>
           </View>
         ) : null}
-
-        {usingSampleData ? <SampleDataBanner /> : null}
 
         <PromoCarousel items={PROMO_BANNERS} />
 

@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthGuardView } from '@/components/AuthGuardView';
 import { ErrorStateView } from '@/components/ErrorStateView';
+import { OrderTimeline } from '@/components/OrderTimeline';
 import { resolveImageUrl } from '@/constants/api';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/contexts/AuthContext';
@@ -28,51 +30,70 @@ export default function OrderDetailsScreen() {
 
   const [order, setOrder] = useState<CustomerOrder | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
 
-  const loadOrder = useCallback(async () => {
-    if (!token || !isAuthenticated || !orderNumber) {
-      setLoading(false);
-      return;
-    }
+  const loadOrder = useCallback(
+    async (isRefresh = false) => {
+      if (!token || !isAuthenticated || !orderNumber) {
+        setOrder(null);
+        setLoading(false);
+        return;
+      }
 
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
-    setLoading(true);
-    setErrorMessage(null);
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setErrorMessage(null);
 
-    try {
-      const data = await fetchCustomerOrderByNumber(
-        token,
-        String(orderNumber),
-        controller.signal
-      );
-      setOrder(data);
-    } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') return;
-      setErrorMessage(
-        error instanceof ApiError
-          ? error.message
-          : 'Unable to load order details.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [token, isAuthenticated, orderNumber]);
+      try {
+        const data = await fetchCustomerOrderByNumber(
+          token,
+          String(orderNumber),
+          controller.signal
+        );
+        setOrder(data);
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') return;
+        setErrorMessage(
+          error instanceof ApiError
+            ? error.message
+            : 'Unable to load order details.'
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [token, isAuthenticated, orderNumber]
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      void loadOrder();
+      void loadOrder(false);
     }, 0);
     return () => {
       clearTimeout(timer);
       abortRef.current?.abort();
     };
   }, [loadOrder]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(() => {
+        void loadOrder(true);
+      }, 0);
+      return () => clearTimeout(timer);
+    }, [loadOrder])
+  );
 
   const addr = order?.deliveryAddress;
   const formattedAddress = addr
@@ -105,7 +126,14 @@ export default function OrderDetailsScreen() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           {order?.orderNumber || 'Order Details'}
         </Text>
-        <View style={styles.headerSpacer} />
+        <Pressable
+          onPress={() => void loadOrder(true)}
+          style={styles.backBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Refresh order status"
+        >
+          <Ionicons name="refresh" size={19} color={Colors.obsidian} />
+        </Pressable>
       </View>
 
       <AuthGuardView featureName="Order Details" redirect="/orders">
@@ -125,13 +153,35 @@ export default function OrderDetailsScreen() {
           <ScrollView
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => void loadOrder(true)}
+                tintColor={Colors.champagne}
+                colors={[Colors.rosewood]}
+              />
+            }
           >
             <View style={styles.card}>
               <Text style={styles.orderNumber}>{order.orderNumber}</Text>
-              <Text style={styles.statusText}>
-                Order Status: {order.orderStatus} · Payment:{' '}
-                {order.paymentStatus}
-              </Text>
+              {order.createdAt ? (
+                <Text style={styles.statusText}>
+                  Placed on{' '}
+                  {new Date(order.createdAt).toLocaleDateString('en-IN', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </Text>
+              ) : null}
+            </View>
+
+            <Text style={styles.sectionLabel}>ORDER TRACKING</Text>
+            <View style={styles.card}>
+              <OrderTimeline
+                orderStatus={order.orderStatus}
+                paymentStatus={order.paymentStatus}
+              />
             </View>
 
             <Text style={styles.sectionLabel}>ITEMS</Text>
@@ -246,9 +296,6 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'center',
     marginHorizontal: Spacing.sm,
-  },
-  headerSpacer: {
-    width: 36,
   },
   center: {
     flex: 1,

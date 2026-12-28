@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/services/apiClient';
+import { apiGet, apiPost, apiPut } from '@/services/apiClient';
 import { ApiResponse } from '@/types/api';
 import {
   AuthResponseData,
@@ -64,4 +64,26 @@ export async function fetchAuthenticatedUser(
 
 export async function logoutAuthenticatedUser(token: string): Promise<void> {
   await apiPost('/auth/logout', undefined, { token });
+}
+
+export interface UpdateProfilePayload {
+  name: string;
+  email: string;
+  mobile_number?: string | null;
+}
+
+export async function updateCustomerProfile(
+  token: string,
+  payload: UpdateProfilePayload
+): Promise<AuthUser> {
+  const response = await apiPut<ApiResponse<AuthUser>>(
+    '/account/profile',
+    {
+      name: payload.name.trim(),
+      email: payload.email.trim().toLowerCase(),
+      mobile_number: payload.mobile_number?.trim() || null,
+    },
+    { token }
+  );
+  return response.data;
 }

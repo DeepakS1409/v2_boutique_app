@@ -23,6 +23,17 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
+    "extra": {
+      "apiBaseUrl": "https://v2-boutique-api.onrender.com/api",
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "a9e6c6bf-15bb-42ea-902e-48eb2d905e68"
+      }
+    },
     "plugins": [
       "expo-router",
       "expo-font",
@@ -34,6 +45,7 @@
         }
       ],
       "expo-secure-store"
-    ]
+    ],
+    "owner": "deepaks14"
   }
 }

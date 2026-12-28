@@ -1,7 +1,15 @@
 export {
+  createSavedAddress,
+  deleteSavedAddress,
+  listSavedAddresses,
+  setDefaultSavedAddress,
+  updateSavedAddress,
+} from '@/services/addressService';
+export {
   ApiError,
   apiDelete,
   apiGet,
+  apiPatch,
   apiPost,
   apiPut,
   apiRequest,
@@ -12,6 +20,7 @@ export {
   loginMobile,
   logoutAuthenticatedUser,
   registerMobile,
+  updateCustomerProfile,
 } from '@/services/authService';
 export {
   fetchCart,

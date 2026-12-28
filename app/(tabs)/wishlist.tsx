@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -35,13 +35,22 @@ export default function WishlistScreen() {
     errorMessage,
     refreshAll,
     removeFromWishlist,
-    moveWishlistItemToCart,
+    addToCart,
   } = useCartWishlist();
 
   const [sizeModalProduct, setSizeModalProduct] = useState<ApiProduct | null>(
     null
   );
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(() => {
+        void refreshAll();
+      }, 0);
+      return () => clearTimeout(timer);
+    }, [refreshAll])
+  );
 
   const cardWidth = Math.floor((width - Spacing.lg * 2 - Spacing.md) / 2);
 
@@ -56,13 +65,14 @@ export default function WishlistScreen() {
     }
 
     try {
-      await moveWishlistItemToCart(product, {
+      await addToCart(product, {
         colour: product.primary_colour,
+        quantity: 1,
       });
-      setFeedback(`Moved "${product.name}" to your Cart.`);
+      setFeedback(`Added "${product.name}" to your Cart.`);
     } catch (error) {
       setFeedback(
-        error instanceof Error ? error.message : 'Unable to move item to cart.'
+        error instanceof Error ? error.message : 'Unable to add item to cart.'
       );
     }
   };
@@ -73,14 +83,15 @@ export default function WishlistScreen() {
     setSizeModalProduct(null);
 
     try {
-      await moveWishlistItemToCart(target, {
+      await addToCart(target, {
         size: sizeLabel,
         colour: target.primary_colour,
+        quantity: 1,
       });
-      setFeedback(`Moved "${target.name}" (${sizeLabel}) to your Cart.`);
+      setFeedback(`Added "${target.name}" (${sizeLabel}) to your Cart.`);
     } catch (error) {
       setFeedback(
-        error instanceof Error ? error.message : 'Unable to move item to cart.'
+        error instanceof Error ? error.message : 'Unable to add item to cart.'
       );
     }
   };
@@ -205,7 +216,7 @@ export default function WishlistScreen() {
                         accessibilityRole="button"
                       >
                         <Text style={styles.moveBtnText}>
-                          {product.in_stock ? 'MOVE TO CART' : 'OUT OF STOCK'}
+                          {product.in_stock ? 'ADD TO CART' : 'OUT OF STOCK'}
                         </Text>
                       </Pressable>
                     </View>

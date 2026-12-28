@@ -81,6 +81,7 @@ export async function apiRequest<T>(
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    'Cache-Control': 'no-cache',
   };
 
   if (options.body !== undefined) {
@@ -95,6 +96,7 @@ export async function apiRequest<T>(
     const response = await fetch(buildUrl(path, options.params), {
       method,
       headers,
+      cache: method === 'GET' ? 'no-store' : undefined,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: controller.signal,
     });
@@ -167,6 +169,14 @@ export function apiPut<T>(
   options?: Omit<ApiRequestOptions, 'method' | 'body'>
 ): Promise<T> {
   return apiRequest<T>(path, { ...options, method: 'PUT', body });
+}
+
+export function apiPatch<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, 'method' | 'body'>
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: 'PATCH', body });
 }
 
 export function apiDelete<T>(

@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,12 +16,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorStateView } from '@/components/ErrorStateView';
-import { SampleDataBanner } from '@/components/SampleDataBanner';
 import { SearchBar } from '@/components/SearchBar';
+import { resolveImageUrl } from '@/constants/api';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import { ApiError, fetchCategories } from '@/services';
 import { ApiCategory } from '@/types/api';
-import { getSampleCategories, isSampleModeEnabled } from '@/utils/sampleFallback';
 
 export default function CategoriesScreen() {
   const { width } = useWindowDimensions();
@@ -29,9 +29,9 @@ export default function CategoriesScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [usingSampleData, setUsingSampleData] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const hasLoadedOnceRef = useRef(false);
   const cardWidth = Math.floor((width - Spacing.lg * 2 - Spacing.md) / 2);
 
   const loadCategories = useCallback(async (mode: 'initial' | 'refresh' | 'retry') => {
@@ -49,26 +49,14 @@ export default function CategoriesScreen() {
 
     try {
       const data = await fetchCategories(controller.signal);
-      if (data.length === 0 && isSampleModeEnabled()) {
-        setCategories(getSampleCategories());
-        setUsingSampleData(true);
-      } else {
-        setCategories(data);
-        setUsingSampleData(false);
-      }
+      setCategories(data);
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
-      if (isSampleModeEnabled()) {
-        setCategories(getSampleCategories());
-        setUsingSampleData(true);
-        setErrorMessage(null);
-      } else {
-        setErrorMessage(
-          error instanceof ApiError
-            ? error.message
-            : 'Unable to load categories.'
-        );
-      }
+      setErrorMessage(
+        error instanceof ApiError
+          ? error.message
+          : 'Unable to load categories.'
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -77,6 +65,7 @@ export default function CategoriesScreen() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
+      hasLoadedOnceRef.current = true;
       void loadCategories('initial');
     }, 0);
     return () => {
@@ -84,6 +73,16 @@ export default function CategoriesScreen() {
       abortRef.current?.abort();
     };
   }, [loadCategories]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasLoadedOnceRef.current) return;
+      const timer = setTimeout(() => {
+        void loadCategories('refresh');
+      }, 0);
+      return () => clearTimeout(timer);
+    }, [loadCategories])
+  );
 
   const filteredCategories = categories.filter((cat) =>
     cat.name.toLowerCase().includes(query.trim().toLowerCase())
@@ -138,39 +137,51 @@ export default function CategoriesScreen() {
             </Text>
           </View>
         ) : (
-          <>
-            {usingSampleData ? <SampleDataBanner /> : null}
-            <View style={styles.grid}>
-            {filteredCategories.map((category) => (
-              <Pressable
-                key={category.id}
-                onPress={() =>
-                  router.push({
-                    pathname: '/products',
-                    params: { category: category.slug, title: category.name },
-                  })
-                }
-                style={({ pressed }) => [
-                  styles.card,
-                  { width: cardWidth },
-                  pressed ? styles.cardPressed : null,
-                ]}
-              >
-                <View style={styles.iconBox}>
-                  <Ionicons name="sparkles-outline" size={24} color={Colors.rosewood} />
-                </View>
-                <Text style={styles.cardTitle} numberOfLines={1}>
-                  {category.name}
-                </Text>
-                <Text style={styles.cardCaption} numberOfLines={1}>
-                  {typeof category.products_count === 'number'
-                    ? `${category.products_count} items`
-                    : 'Browse collection'}
-                </Text>
-              </Pressable>
-            ))}
+          <View style={styles.grid}>
+            {filteredCategories.map((category) => {
+              const imageUri = resolveImageUrl(category.image_url);
+              return (
+                <Pressable
+                  key={category.id}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/products',
+                      params: { category: category.slug, title: category.name },
+                    })
+                  }
+                  style={({ pressed }) => [
+                    styles.card,
+                    { width: cardWidth },
+                    pressed ? styles.cardPressed : null,
+                  ]}
+                >
+                  <View style={styles.iconBox}>
+                    {imageUri ? (
+                      <Image
+                        source={{ uri: imageUri }}
+                        style={styles.categoryImg}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <Ionicons
+                        name="sparkles-outline"
+                        size={24}
+                        color={Colors.rosewood}
+                      />
+                    )}
+                  </View>
+                  <Text style={styles.cardTitle} numberOfLines={1}>
+                    {category.name}
+                  </Text>
+                  <Text style={styles.cardCaption} numberOfLines={1}>
+                    {typeof category.products_count === 'number'
+                      ? `${category.products_count} items`
+                      : 'Browse collection'}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-          </>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -225,13 +236,18 @@ const styles = StyleSheet.create({
     opacity: 0.9,
   },
   iconBox: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     backgroundColor: Colors.surfaceSoft,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.sm,
+    overflow: 'hidden',
+  },
+  categoryImg: {
+    width: '100%',
+    height: '100%',
   },
   cardTitle: {
     ...Typography.subheading,

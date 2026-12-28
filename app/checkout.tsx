@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AddressFormModal } from '@/components/AddressFormModal';
 import { AuthGuardView } from '@/components/AuthGuardView';
 import { EmptyStateView } from '@/components/EmptyStateView';
 import { resolveImageUrl } from '@/constants/api';
@@ -24,13 +25,17 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useCartWishlist } from '@/contexts/CartWishlistContext';
 import {
   ApiError,
+  createSavedAddress,
+  fetchProductBySlug,
   fetchSavedAddresses,
   fetchStoreSettings,
   placeOrderApi,
 } from '@/services';
+import { SaveAddressPayload } from '@/services/addressService';
 import {
   DeliveryAddressInput,
   PlaceOrderResponseData,
+  SavedAddress,
   StoreSettings,
 } from '@/types/order';
 import { formatPrice } from '@/utils/formatters';
@@ -41,10 +46,52 @@ function createIdempotencyKey(): string {
 }
 
 export default function CheckoutScreen() {
+  const params = useLocalSearchParams<{
+    mode?: string;
+    productId?: string;
+    slug?: string;
+    name?: string;
+    price?: string;
+    currency?: string;
+    image?: string;
+    size?: string;
+    colour?: string;
+    quantity?: string;
+  }>();
+
   const { user, token } = useAuth();
   const { cartItems, cartSubtotal, refreshAll } = useCartWishlist();
 
+  const isBuyNow = params.mode === 'buy_now' && Boolean(params.productId);
+  const buyNowQty = Math.max(1, Number(params.quantity || 1) || 1);
+  const [verifiedBuyNowPrice, setVerifiedBuyNowPrice] = useState<number>(
+    Number(params.price || 0) || 0
+  );
+
+  const checkoutItems = isBuyNow
+    ? [
+        {
+          productId: String(params.productId),
+          slug: params.slug || '',
+          name: params.name || 'Product',
+          price: verifiedBuyNowPrice,
+          image: params.image || '',
+          size: params.size || 'One Size',
+          colour: params.colour || 'Default',
+          quantity: buyNowQty,
+        },
+      ]
+    : cartItems;
+
+  const checkoutSubtotal = isBuyNow
+    ? verifiedBuyNowPrice * buyNowQty
+    : cartSubtotal;
+
   const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [addressModalVisible, setAddressModalVisible] = useState(false);
+  const [savingAddress, setSavingAddress] = useState(false);
   const [address, setAddress] = useState<DeliveryAddressInput>({
     fullName: user?.name || '',
     mobileNumber: (user?.mobile_number || '').replace(/\D/g, '').slice(-10),
@@ -54,6 +101,7 @@ export default function CheckoutScreen() {
     city: '',
     state: '',
     pinCode: '',
+    landmark: '',
   });
 
   const [submitting, setSubmitting] = useState(false);
@@ -66,52 +114,109 @@ export default function CheckoutScreen() {
   const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
   const submittingRef = useRef(false);
 
+  const applySavedAddress = useCallback(
+    (addr: SavedAddress) => {
+      setSelectedAddressId(addr.id);
+      setAddress({
+        fullName: addr.fullName || addr.full_name || user?.name || '',
+        mobileNumber: (
+          addr.mobileNumber ||
+          addr.mobile_number ||
+          user?.mobile_number ||
+          ''
+        )
+          .replace(/\D/g, '')
+          .slice(-10),
+        houseFlat: addr.houseFlat || addr.house_flat || '',
+        street: addr.street || '',
+        area: addr.area || '',
+        city: addr.city || '',
+        state: addr.state || '',
+        pinCode: addr.pinCode || addr.pin_code || '',
+        landmark: addr.landmark || '',
+      });
+    },
+    [user?.name, user?.mobile_number]
+  );
+
+  const loadCheckoutContext = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const settings = await fetchStoreSettings(signal);
+        setStoreSettings(settings);
+      } catch {
+        // Non-blocking: fallback boutique name is used if settings fail.
+      }
+
+      if (isBuyNow && params.slug) {
+        try {
+          const liveProduct = await fetchProductBySlug(params.slug, signal);
+          setVerifiedBuyNowPrice(liveProduct.selling_price);
+        } catch {
+          // Order placement still verifies price on backend.
+        }
+      }
+
+      if (token) {
+        try {
+          const addresses = await fetchSavedAddresses(token, signal);
+          setSavedAddresses(addresses);
+          const preferred =
+            addresses.find((a) => a.is_default) ?? addresses[0];
+          if (preferred) {
+            applySavedAddress(preferred);
+          }
+        } catch {
+          // Non-blocking: customer can enter address manually.
+        }
+      }
+    },
+    [token, isBuyNow, params.slug, applySavedAddress]
+  );
+
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const settings = await fetchStoreSettings(controller.signal);
-          setStoreSettings(settings);
-        } catch {
-          // Non-blocking: fallback boutique name is used if settings fail.
-        }
-
-        if (token) {
-          try {
-            const addresses = await fetchSavedAddresses(token, controller.signal);
-            const preferred =
-              addresses.find((a) => a.is_default) ?? addresses[0];
-            if (preferred) {
-              setAddress((prev) => ({
-                fullName: preferred.fullName || preferred.full_name || prev.fullName,
-                mobileNumber: (
-                  preferred.mobileNumber ||
-                  preferred.mobile_number ||
-                  prev.mobileNumber
-                )
-                  .replace(/\D/g, '')
-                  .slice(-10),
-                houseFlat: preferred.houseFlat || preferred.house_flat || '',
-                street: preferred.street || '',
-                area: preferred.area || '',
-                city: preferred.city || '',
-                state: preferred.state || '',
-                pinCode: preferred.pinCode || preferred.pin_code || '',
-              }));
-            }
-          } catch {
-            // Non-blocking: customer can enter address manually.
-          }
-        }
-      })();
+      void loadCheckoutContext(controller.signal);
     }, 0);
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [token]);
+  }, [loadCheckoutContext]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!token || placedOrder) return;
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        void fetchSavedAddresses(token, controller.signal)
+          .then((addresses) => {
+            setSavedAddresses(addresses);
+          })
+          .catch(() => {});
+      }, 0);
+      return () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
+    }, [token, placedOrder])
+  );
+
+  const handleCreateAddress = async (payload: SaveAddressPayload) => {
+    if (!token) return;
+    setSavingAddress(true);
+    try {
+      const created = await createSavedAddress(token, payload);
+      const updatedList = await fetchSavedAddresses(token);
+      setSavedAddresses(updatedList);
+      applySavedAddress(created);
+      setAddressModalVisible(false);
+    } finally {
+      setSavingAddress(false);
+    }
+  };
 
   const updateField = (field: keyof DeliveryAddressInput, value: string) => {
     setAddress((prev) => ({ ...prev, [field]: value }));
@@ -144,8 +249,8 @@ export default function CheckoutScreen() {
       return;
     }
 
-    if (cartItems.length === 0) {
-      setErrorMessage('Your cart is empty.');
+    if (checkoutItems.length === 0) {
+      setErrorMessage('Your checkout list is empty.');
       return;
     }
 
@@ -165,7 +270,7 @@ export default function CheckoutScreen() {
           state: address.state.trim(),
           pinCode: address.pinCode.trim(),
         },
-        items: cartItems.map((item) => ({
+        items: checkoutItems.map((item) => ({
           product_id: item.productId,
           slug: item.slug || undefined,
           size: item.size,
@@ -174,11 +279,13 @@ export default function CheckoutScreen() {
         })),
         paymentMethod: 'whatsapp',
         idempotencyKey: idempotencyKeyRef.current,
-        isBuyNow: false,
+        isBuyNow,
       });
 
       setPlacedOrder(result);
-      await refreshAll();
+      if (!isBuyNow) {
+        await refreshAll();
+      }
 
       const opened = await openWhatsAppOrder(
         result.order,
@@ -212,7 +319,11 @@ export default function CheckoutScreen() {
           <Ionicons name="arrow-back" size={20} color={Colors.obsidian} />
         </Pressable>
         <Text style={styles.headerTitle}>
-          {placedOrder ? 'Order Confirmation' : 'Checkout'}
+          {placedOrder
+            ? 'Order Confirmation'
+            : isBuyNow
+              ? 'Buy Now Checkout'
+              : 'Cart Checkout'}
         </Text>
         <View style={styles.headerSpacer} />
       </View>
@@ -276,7 +387,7 @@ export default function CheckoutScreen() {
               </Pressable>
             </View>
           </ScrollView>
-        ) : cartItems.length === 0 ? (
+        ) : checkoutItems.length === 0 ? (
           <EmptyStateView
             icon="bag-outline"
             title="Your Cart is Empty"
@@ -305,16 +416,34 @@ export default function CheckoutScreen() {
                 </View>
               ) : null}
 
-              <Text style={styles.sectionLabel}>ORDER ITEMS ({cartItems.length})</Text>
+              <View style={styles.modeBanner}>
+                <Text style={styles.modeBannerText}>
+                  {isBuyNow
+                    ? 'Buy Now Checkout — Your normal shopping cart will not be modified.'
+                    : 'Cart Checkout — Reviewing all items from your shopping cart.'}
+                </Text>
+                {isBuyNow && params.slug ? (
+                  <Pressable
+                    onPress={() => router.back()}
+                    style={styles.backToProductBtn}
+                  >
+                    <Text style={styles.backToProductText}>Back to Product</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <Text style={styles.sectionLabel}>
+                ORDER ITEMS ({checkoutItems.length})
+              </Text>
               <View style={styles.card}>
-                {cartItems.map((item, idx) => {
+                {checkoutItems.map((item, idx) => {
                   const uri = resolveImageUrl(item.image);
                   return (
                     <View
                       key={`${item.productId}-${item.size}-${item.colour}`}
                       style={[
                         styles.itemRow,
-                        idx < cartItems.length - 1 ? styles.rowBorder : null,
+                        idx < checkoutItems.length - 1 ? styles.rowBorder : null,
                       ]}
                     >
                       <View style={styles.thumb}>
@@ -349,7 +478,54 @@ export default function CheckoutScreen() {
                 })}
               </View>
 
-              <Text style={styles.sectionLabel}>DELIVERY DETAILS</Text>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionLabel}>DELIVERY DETAILS</Text>
+                <View style={styles.addressHeaderActions}>
+                  <Pressable onPress={() => setAddressModalVisible(true)}>
+                    <Text style={styles.addressActionLink}>+ Add New</Text>
+                  </Pressable>
+                  <Pressable onPress={() => router.push('/addresses')}>
+                    <Text style={styles.addressActionLink}>Manage</Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              {savedAddresses.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.savedAddressRow}
+                >
+                  {savedAddresses.map((saved) => {
+                    const selected = selectedAddressId === saved.id;
+                    return (
+                      <Pressable
+                        key={saved.id}
+                        onPress={() => applySavedAddress(saved)}
+                        style={[
+                          styles.savedAddrCard,
+                          selected ? styles.savedAddrCardActive : null,
+                        ]}
+                      >
+                        <Text style={styles.savedAddrName} numberOfLines={1}>
+                          {saved.fullName || saved.full_name}
+                        </Text>
+                        <Text style={styles.savedAddrLine} numberOfLines={2}>
+                          {[
+                            saved.houseFlat || saved.house_flat,
+                            saved.area,
+                            saved.city,
+                            saved.pinCode || saved.pin_code,
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+
               <View style={styles.card}>
                 <Text style={styles.fieldLabel}>Full Name</Text>
                 <TextInput
@@ -423,18 +599,32 @@ export default function CheckoutScreen() {
                   </View>
                 </View>
 
-                <Text style={styles.fieldLabel}>PIN Code</Text>
-                <TextInput
-                  style={styles.input}
-                  value={address.pinCode}
-                  onChangeText={(v) =>
-                    updateField('pinCode', v.replace(/\D/g, '').slice(0, 6))
-                  }
-                  placeholder="6-digit PIN code"
-                  placeholderTextColor={Colors.mutedText}
-                  keyboardType="number-pad"
-                  maxLength={6}
-                />
+                <View style={styles.twoCol}>
+                  <View style={styles.halfCol}>
+                    <Text style={styles.fieldLabel}>PIN Code</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={address.pinCode}
+                      onChangeText={(v) =>
+                        updateField('pinCode', v.replace(/\D/g, '').slice(0, 6))
+                      }
+                      placeholder="6-digit PIN code"
+                      placeholderTextColor={Colors.mutedText}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                    />
+                  </View>
+                  <View style={styles.halfCol}>
+                    <Text style={styles.fieldLabel}>Landmark (Optional)</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={address.landmark ?? ''}
+                      onChangeText={(v) => updateField('landmark', v)}
+                      placeholder="Near landmark"
+                      placeholderTextColor={Colors.mutedText}
+                    />
+                  </View>
+                </View>
               </View>
 
               <Text style={styles.sectionLabel}>PRICE SUMMARY</Text>
@@ -442,13 +632,13 @@ export default function CheckoutScreen() {
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryLabel}>Items Subtotal</Text>
                   <Text style={styles.summaryValue}>
-                    {formatPrice(cartSubtotal, 'USD')}
+                    {formatPrice(checkoutSubtotal, 'USD')}
                   </Text>
                 </View>
                 <View style={[styles.summaryRow, styles.totalRow]}>
                   <Text style={styles.totalLabel}>Order Total</Text>
                   <Text style={styles.totalValue}>
-                    {formatPrice(cartSubtotal, 'USD')}
+                    {formatPrice(checkoutSubtotal, 'USD')}
                   </Text>
                 </View>
                 <Text style={styles.paymentNote}>
@@ -478,6 +668,26 @@ export default function CheckoutScreen() {
           </KeyboardAvoidingView>
         )}
       </AuthGuardView>
+
+      <AddressFormModal
+        visible={addressModalVisible}
+        title="Add Delivery Address"
+        initialValue={{
+          fullName: user?.name || '',
+          mobileNumber: (user?.mobile_number || '').replace(/\D/g, '').slice(-10),
+          houseFlat: '',
+          street: '',
+          area: '',
+          city: '',
+          state: '',
+          pinCode: '',
+          landmark: '',
+          isDefault: savedAddresses.length === 0,
+        }}
+        submitting={savingAddress}
+        onSubmit={handleCreateAddress}
+        onClose={() => setAddressModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -536,11 +746,76 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.rosewood,
   },
+  modeBanner: {
+    backgroundColor: Colors.champagneLight,
+    borderWidth: 1,
+    borderColor: Colors.champagneMuted,
+    borderRadius: 8,
+    padding: Spacing.md,
+    marginBottom: Spacing.md,
+    gap: Spacing.xs,
+  },
+  modeBannerText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.obsidian,
+  },
+  backToProductBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  backToProductText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.rosewood,
+  },
   sectionLabel: {
     ...Typography.caption,
     color: Colors.slate,
     marginBottom: Spacing.sm,
     marginTop: Spacing.sm,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: Spacing.sm,
+    marginBottom: Spacing.sm,
+  },
+  addressHeaderActions: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+  },
+  addressActionLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.rosewood,
+  },
+  savedAddressRow: {
+    gap: Spacing.sm,
+    paddingBottom: Spacing.md,
+  },
+  savedAddrCard: {
+    width: 190,
+    backgroundColor: Colors.warmWhite,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    padding: Spacing.md,
+  },
+  savedAddrCardActive: {
+    borderColor: Colors.obsidian,
+    backgroundColor: Colors.champagneLight,
+  },
+  savedAddrName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.obsidian,
+    marginBottom: 2,
+  },
+  savedAddrLine: {
+    fontSize: 11,
+    color: Colors.slate,
   },
   card: {
     backgroundColor: Colors.warmWhite,

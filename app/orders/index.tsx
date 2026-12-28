@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -90,6 +90,15 @@ export default function MyOrdersScreen() {
     };
   }, [loadOrders]);
 
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(() => {
+        void loadOrders('refresh');
+      }, 0);
+      return () => clearTimeout(timer);
+    }, [loadOrders])
+  );
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar style="dark" />
@@ -104,7 +113,14 @@ export default function MyOrdersScreen() {
           <Ionicons name="arrow-back" size={20} color={Colors.obsidian} />
         </Pressable>
         <Text style={styles.headerTitle}>My Orders</Text>
-        <View style={styles.headerSpacer} />
+        <Pressable
+          onPress={() => void loadOrders('refresh')}
+          style={styles.backBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Refresh orders"
+        >
+          <Ionicons name="refresh" size={19} color={Colors.obsidian} />
+        </Pressable>
       </View>
 
       <AuthGuardView featureName="My Orders" redirect="/orders">
@@ -224,9 +240,6 @@ const styles = StyleSheet.create({
   headerTitle: {
     ...Typography.subheading,
     color: Colors.obsidian,
-  },
-  headerSpacer: {
-    width: 36,
   },
   center: {
     flex: 1,

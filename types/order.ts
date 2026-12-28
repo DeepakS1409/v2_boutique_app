@@ -7,6 +7,7 @@ export interface DeliveryAddressInput {
   city: string;
   state: string;
   pinCode: string;
+  landmark?: string;
 }
 
 export interface OrderItemPayload {
@@ -85,5 +86,6 @@ export interface SavedAddress {
   state?: string;
   pin_code?: string;
   pinCode?: string;
+  landmark?: string | null;
   is_default?: boolean;
 }

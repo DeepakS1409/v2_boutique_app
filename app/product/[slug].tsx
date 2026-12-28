@@ -17,7 +17,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorStateView } from '@/components/ErrorStateView';
-import { SampleDataBanner } from '@/components/SampleDataBanner';
 import { resolveImageUrl } from '@/constants/api';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/contexts/AuthContext';
@@ -25,11 +24,6 @@ import { useCartWishlist } from '@/contexts/CartWishlistContext';
 import { ApiError, fetchProductBySlug } from '@/services';
 import { ApiProduct } from '@/types/api';
 import { formatPrice } from '@/utils/formatters';
-import {
-  getSampleProductBySlug,
-  isSampleModeEnabled,
-  isSampleProduct,
-} from '@/utils/sampleFallback';
 
 export default function ProductDetailsScreen() {
   const { width } = useWindowDimensions();
@@ -45,6 +39,7 @@ export default function ProductDetailsScreen() {
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [selectedSize, setSelectedSize] = useState<string | null>(null);
   const [selectedColour, setSelectedColour] = useState<string | null>(null);
+  const [quantity, setQuantity] = useState(1);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -59,6 +54,7 @@ export default function ProductDetailsScreen() {
       data.primary_colour ??
       null;
     setSelectedColour(firstColour);
+    setQuantity(1);
   };
 
   const loadProduct = useCallback(async () => {
@@ -76,35 +72,17 @@ export default function ProductDetailsScreen() {
     setErrorMessage(null);
     setActionMessage(null);
 
-    if (isSampleModeEnabled() && String(slug).startsWith('sample-')) {
-      const sampleItem = getSampleProductBySlug(String(slug));
-      if (sampleItem) {
-        setProduct(sampleItem);
-        initProductSelection(sampleItem);
-        setLoading(false);
-        return;
-      }
-    }
-
     try {
       const data = await fetchProductBySlug(String(slug), controller.signal);
       setProduct(data);
       initProductSelection(data);
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
-      const sampleFallback = isSampleModeEnabled()
-        ? getSampleProductBySlug(String(slug))
-        : null;
-      if (sampleFallback) {
-        setProduct(sampleFallback);
-        initProductSelection(sampleFallback);
-      } else {
-        setErrorMessage(
-          error instanceof ApiError
-            ? error.message
-            : 'Unable to load product details.'
-        );
-      }
+      setErrorMessage(
+        error instanceof ApiError
+          ? error.message
+          : 'Unable to load product details.'
+      );
     } finally {
       setLoading(false);
     }
@@ -134,8 +112,15 @@ export default function ProductDetailsScreen() {
     ].filter((u): u is string => Boolean(u));
   })();
 
-  const availableSizes =
-    product?.sizes?.filter((s) => s.available && s.stock_quantity > 0) ?? [];
+  const allSizes = product?.sizes ?? [];
+  const availableSizes = allSizes.filter(
+    (s) => s.available && s.stock_quantity > 0
+  );
+  const selectedSizeObj = allSizes.find((s) => s.label === selectedSize);
+  const maxStock = selectedSizeObj
+    ? selectedSizeObj.stock_quantity
+    : (product?.stock_quantity ?? 0);
+  const maxOrderQty = Math.max(1, Math.min(10, maxStock));
 
   const availableColours = (() => {
     if (!product) return [];
@@ -153,7 +138,6 @@ export default function ProductDetailsScreen() {
     return [];
   })();
 
-  const sampleProduct = isSampleProduct(product);
   const savedInWishlist = product ? isInWishlist(product.id) : false;
 
   const handleGalleryScrollEnd = (
@@ -168,13 +152,6 @@ export default function ProductDetailsScreen() {
   const handleToggleWishlist = async () => {
     if (!product) return;
     setActionMessage(null);
-
-    if (sampleProduct) {
-      setActionMessage(
-        'Sample products cannot be saved to the real wishlist.'
-      );
-      return;
-    }
 
     if (!isAuthenticated) {
       router.push({
@@ -198,13 +175,6 @@ export default function ProductDetailsScreen() {
     if (!product) return;
     setActionMessage(null);
 
-    if (sampleProduct) {
-      setActionMessage(
-        'Sample products cannot be added to the real shopping cart.'
-      );
-      return;
-    }
-
     if (!isAuthenticated) {
       router.push({
         pathname: '/auth/login',
@@ -217,14 +187,68 @@ export default function ProductDetailsScreen() {
       await addToCart(product, {
         size: selectedSize,
         colour: selectedColour,
-        quantity: 1,
+        quantity,
       });
-      setActionMessage('Added to your Shopping Cart.');
+      setActionMessage(`Added ${quantity} × ${product.name} to your Shopping Cart.`);
     } catch (error) {
       setActionMessage(
         error instanceof Error ? error.message : 'Unable to add to cart.'
       );
     }
+  };
+
+  const handleBuyNow = () => {
+    if (!product) return;
+    setActionMessage(null);
+
+    if (!isAuthenticated) {
+      router.push({
+        pathname: '/auth/login',
+        params: { redirect: `/product/${product.slug}` },
+      });
+      return;
+    }
+
+    if (!product.in_stock || product.stock_quantity <= 0) {
+      setActionMessage('This product is currently out of stock.');
+      return;
+    }
+
+    let effectiveSize = selectedSize?.trim() || '';
+    if (availableSizes.length > 0) {
+      if (!effectiveSize) {
+        setActionMessage('Please select an available size before continuing.');
+        return;
+      }
+      const matched = availableSizes.find((s) => s.label === effectiveSize);
+      if (!matched) {
+        setActionMessage('Selected size is currently out of stock.');
+        return;
+      }
+    } else {
+      effectiveSize = effectiveSize || 'One Size';
+    }
+
+    const effectiveColour =
+      selectedColour?.trim() || product.primary_colour || 'Default';
+    const previewImage =
+      resolveImageUrl(product.primary_image ?? product.images?.[0]?.url) || '';
+
+    router.push({
+      pathname: '/checkout',
+      params: {
+        mode: 'buy_now',
+        productId: product.id,
+        slug: product.slug,
+        name: product.name,
+        price: String(product.selling_price),
+        currency: product.currency || 'USD',
+        image: previewImage,
+        size: effectiveSize,
+        colour: effectiveColour,
+        quantity: String(Math.min(quantity, maxOrderQty)),
+      },
+    });
   };
 
   return (
@@ -297,17 +321,24 @@ export default function ProductDetailsScreen() {
                   </ScrollView>
 
                   {galleryUrls.length > 1 ? (
-                    <View style={styles.dots}>
-                      {galleryUrls.map((_, idx) => (
-                        <View
-                          key={idx}
-                          style={[
-                            styles.dot,
-                            idx === activeImageIndex ? styles.dotActive : null,
-                          ]}
-                        />
-                      ))}
-                    </View>
+                    <>
+                      <View style={styles.galleryCounter}>
+                        <Text style={styles.galleryCounterText}>
+                          {activeImageIndex + 1} / {galleryUrls.length}
+                        </Text>
+                      </View>
+                      <View style={styles.dots}>
+                        {galleryUrls.map((_, idx) => (
+                          <View
+                            key={idx}
+                            style={[
+                              styles.dot,
+                              idx === activeImageIndex ? styles.dotActive : null,
+                            ]}
+                          />
+                        ))}
+                      </View>
+                    </>
                   ) : null}
                 </>
               ) : (
@@ -318,10 +349,6 @@ export default function ProductDetailsScreen() {
             </View>
 
             <View style={styles.infoSection}>
-              {sampleProduct ? (
-                <SampleDataBanner message="SAMPLE PRODUCT — Temporary UI test item. Not real inventory." />
-              ) : null}
-
               {actionMessage ? (
                 <View style={styles.actionBanner}>
                   <Text style={styles.actionBannerText}>{actionMessage}</Text>
@@ -361,32 +388,105 @@ export default function ProductDetailsScreen() {
                 ) : null}
               </View>
 
-              {availableSizes.length > 0 ? (
+              {allSizes.length > 0 ? (
                 <View style={styles.block}>
-                  <Text style={styles.blockTitle}>Available Sizes</Text>
+                  <View style={styles.blockHeaderRow}>
+                    <Text style={styles.blockTitle}>Select Size</Text>
+                    {selectedSizeObj ? (
+                      <Text style={styles.selectionFeedback}>
+                        Selected: {selectedSizeObj.label} · {selectedSizeObj.stock_quantity} left
+                      </Text>
+                    ) : null}
+                  </View>
                   <View style={styles.chipRow}>
-                    {availableSizes.map((size) => {
+                    {allSizes.map((size) => {
+                      const isAvailable = size.available && size.stock_quantity > 0;
                       const isSelected = selectedSize === size.label;
                       return (
                         <Pressable
                           key={size.label}
-                          onPress={() => setSelectedSize(size.label)}
+                          disabled={!isAvailable}
+                          onPress={() => {
+                            setSelectedSize(size.label);
+                            setQuantity((q) =>
+                              Math.min(q, Math.max(1, Math.min(10, size.stock_quantity)))
+                            );
+                          }}
                           style={[
                             styles.sizeChip,
                             isSelected ? styles.sizeChipActive : null,
+                            !isAvailable ? styles.sizeChipDisabled : null,
                           ]}
                         >
                           <Text
                             style={[
                               styles.sizeChipText,
                               isSelected ? styles.sizeChipTextActive : null,
+                              !isAvailable ? styles.sizeChipTextDisabled : null,
                             ]}
                           >
                             {size.label}
                           </Text>
+                          <Text
+                            style={[
+                              styles.sizeStockLabel,
+                              isSelected ? styles.sizeChipTextActive : null,
+                              !isAvailable ? styles.sizeChipTextDisabled : null,
+                            ]}
+                          >
+                            {isAvailable ? `${size.stock_quantity} left` : 'Out'}
+                          </Text>
                         </Pressable>
                       );
                     })}
+                  </View>
+                </View>
+              ) : null}
+
+              {product.in_stock && maxStock > 0 ? (
+                <View style={styles.block}>
+                  <View style={styles.qtyRow}>
+                    <View>
+                      <Text style={styles.blockTitle}>Quantity</Text>
+                      <Text style={styles.qtyHint}>
+                        Max {maxOrderQty} per order ({maxStock} in stock)
+                      </Text>
+                    </View>
+                    <View style={styles.qtyControl}>
+                      <Pressable
+                        onPress={() => setQuantity((q) => Math.max(1, q - 1))}
+                        disabled={quantity <= 1}
+                        style={styles.qtyBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Decrease quantity"
+                      >
+                        <Ionicons
+                          name="remove"
+                          size={16}
+                          color={quantity <= 1 ? Colors.mutedText : Colors.obsidian}
+                        />
+                      </Pressable>
+                      <Text style={styles.qtyValue}>{quantity}</Text>
+                      <Pressable
+                        onPress={() =>
+                          setQuantity((q) => Math.min(maxOrderQty, q + 1))
+                        }
+                        disabled={quantity >= maxOrderQty}
+                        style={styles.qtyBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Increase quantity"
+                      >
+                        <Ionicons
+                          name="add"
+                          size={16}
+                          color={
+                            quantity >= maxOrderQty
+                              ? Colors.mutedText
+                              : Colors.obsidian
+                          }
+                        />
+                      </Pressable>
+                    </View>
                   </View>
                 </View>
               ) : null}
@@ -442,6 +542,7 @@ export default function ProductDetailsScreen() {
               disabled={isMutating}
               style={styles.wishlistBarBtn}
               accessibilityRole="button"
+              accessibilityLabel="Save to wishlist"
             >
               <Ionicons
                 name={savedInWishlist ? 'heart' : 'heart-outline'}
@@ -461,12 +562,25 @@ export default function ProductDetailsScreen() {
               accessibilityRole="button"
             >
               {isMutating ? (
-                <ActivityIndicator size="small" color={Colors.warmWhite} />
+                <ActivityIndicator size="small" color={Colors.obsidian} />
               ) : (
                 <Text style={styles.addToCartText}>
                   {product.in_stock ? 'ADD TO CART' : 'OUT OF STOCK'}
                 </Text>
               )}
+            </Pressable>
+
+            <Pressable
+              onPress={handleBuyNow}
+              disabled={!product.in_stock || isMutating}
+              style={({ pressed }) => [
+                styles.buyNowBtn,
+                (!product.in_stock || isMutating) ? styles.btnDisabled : null,
+                pressed && product.in_stock ? styles.btnPressed : null,
+              ]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.buyNowText}>BUY NOW</Text>
             </Pressable>
           </View>
         </>
@@ -550,6 +664,20 @@ const styles = StyleSheet.create({
     width: 16,
     backgroundColor: Colors.rosewood,
   },
+  galleryCounter: {
+    position: 'absolute',
+    bottom: 42,
+    right: Spacing.md,
+    backgroundColor: 'rgba(24, 22, 21, 0.72)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  galleryCounterText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.warmWhite,
+  },
   infoSection: {
     padding: Spacing.lg,
     backgroundColor: Colors.warmWhite,
@@ -632,15 +760,26 @@ const styles = StyleSheet.create({
     color: Colors.obsidian,
     marginBottom: Spacing.sm,
   },
+  blockHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
+  },
+  selectionFeedback: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.rosewood,
+  },
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.sm,
   },
   sizeChip: {
-    minWidth: 46,
+    minWidth: 54,
     paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
+    paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: Colors.border,
@@ -651,6 +790,11 @@ const styles = StyleSheet.create({
     borderColor: Colors.obsidian,
     backgroundColor: Colors.obsidian,
   },
+  sizeChipDisabled: {
+    backgroundColor: Colors.surfaceSoft,
+    borderColor: Colors.border,
+    opacity: 0.55,
+  },
   sizeChipText: {
     fontSize: 13,
     fontWeight: '600',
@@ -658,6 +802,46 @@ const styles = StyleSheet.create({
   },
   sizeChipTextActive: {
     color: Colors.warmWhite,
+  },
+  sizeChipTextDisabled: {
+    color: Colors.mutedText,
+    textDecorationLine: 'line-through',
+  },
+  sizeStockLabel: {
+    fontSize: 10,
+    color: Colors.slate,
+    marginTop: 1,
+  },
+  qtyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  qtyHint: {
+    fontSize: 11,
+    color: Colors.slate,
+    marginTop: -4,
+  },
+  qtyControl: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    backgroundColor: Colors.surfaceSoft,
+  },
+  qtyBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyValue: {
+    minWidth: 28,
+    textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.obsidian,
   },
   colourChip: {
     flexDirection: 'row',
@@ -714,14 +898,30 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 46,
     borderRadius: 8,
-    backgroundColor: Colors.obsidian,
+    backgroundColor: Colors.warmWhite,
+    borderWidth: 1,
+    borderColor: Colors.obsidian,
     alignItems: 'center',
     justifyContent: 'center',
   },
   addToCartText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
+    color: Colors.obsidian,
+  },
+  buyNowBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 8,
+    backgroundColor: Colors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buyNowText: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.8,
     color: Colors.warmWhite,
   },
   btnDisabled: {

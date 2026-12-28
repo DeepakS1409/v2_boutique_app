@@ -6,21 +6,35 @@ import {
   PaginatedApiResponse,
 } from '@/types/api';
 
+export type ProductSortOption =
+  | 'recommended'
+  | 'newest'
+  | 'price_asc'
+  | 'price_desc';
+
 export interface ProductQueryParams {
   page?: number;
   per_page?: number;
   category?: string;
   q?: string;
-  sort?: 'recommended' | 'newest' | 'price_asc' | 'price_desc';
+  min_price?: number;
+  max_price?: number;
+  sort?: ProductSortOption;
   featured?: boolean;
   in_stock?: boolean;
+  size?: string;
+  colour?: string;
 }
 
 function filterInStock(products: ApiProduct[]): ApiProduct[] {
   return products.filter((item) => item.in_stock && item.stock_quantity > 0);
 }
 
-function normalizePositiveInt(value: number | undefined, fallback: number, max?: number): number {
+function normalizePositiveInt(
+  value: number | undefined,
+  fallback: number,
+  max?: number
+): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   const intVal = Math.max(1, Math.floor(value));
   return max ? Math.min(max, intVal) : intVal;
@@ -44,9 +58,13 @@ export async function fetchProducts(
       per_page: perPage,
       category: params.category,
       q: params.q,
+      min_price: params.min_price,
+      max_price: params.max_price,
       sort: params.sort,
       featured: params.featured,
       in_stock: params.in_stock,
+      size: params.size,
+      colour: params.colour,
     },
     signal,
   });
