@@ -460,12 +460,32 @@ export async function fetchAdminShippingLabelDetail(
   return response.data;
 }
 
+function extractScanCode(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    try {
+      const parsed = new URL(trimmed);
+      const qp =
+        parsed.searchParams.get('scan') || parsed.searchParams.get('code');
+      if (qp?.trim()) return qp.trim();
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const last = parts[parts.length - 1];
+      if (last) return decodeURIComponent(last).trim();
+    } catch {
+      // Fallback to raw trimmed string
+    }
+  }
+  return trimmed;
+}
+
 export async function scanAdminShippingLabel(
   token: string,
   code: string
 ): Promise<AdminShippingLabelDetail> {
+  const cleanCode = extractScanCode(code);
   const response = await apiGet<ApiResponse<AdminShippingLabelDetail>>(
-    `/admin/shipping-labels/scan/${encodeURIComponent(code.trim())}`,
+    `/admin/shipping-labels/scan/${encodeURIComponent(cleanCode)}`,
     { token }
   );
   return response.data;
