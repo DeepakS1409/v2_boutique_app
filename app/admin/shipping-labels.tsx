@@ -23,6 +23,7 @@ import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   ApiError,
+  downloadAdminShippingLabelPdf,
   fetchAdminShippingLabelDetail,
   fetchAdminShippingLabels,
   generateAdminShippingLabel,
@@ -179,28 +180,41 @@ export default function AdminShippingLabelsScreen() {
     }
   };
 
-  const handleSharePdf = async () => {
-    if (!previewDetail) return;
+  const handleDownloadPdf = async (orderId: string, orderNumber: string) => {
+    if (!token) return;
+    setBusyOrderId(orderId);
     setPrinting(true);
     try {
-      const { uri } = await Print.printToFileAsync({
-        html: previewDetail.html,
-      });
+      const uri = await downloadAdminShippingLabelPdf(token, orderId, orderNumber);
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
         await Sharing.shareAsync(uri, {
           mimeType: 'application/pdf',
-          dialogTitle: `Shipping Label ${previewDetail.label.order.orderNumber}`,
+          dialogTitle: `Shipping Label ${orderNumber}`,
           UTI: 'com.adobe.pdf',
         });
       } else {
-        Alert.alert('PDF Saved', `Saved to: ${uri}`);
+        Alert.alert('PDF Downloaded', `Saved to: ${uri}`);
       }
-    } catch {
-      Alert.alert('PDF Error', 'Unable to generate or share PDF.');
+    } catch (err) {
+      Alert.alert(
+        'PDF Error',
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to download shipping label PDF.'
+      );
     } finally {
       setPrinting(false);
+      setBusyOrderId(null);
     }
+  };
+
+  const handleSharePdf = async () => {
+    if (!previewDetail) return;
+    await handleDownloadPdf(
+      previewDetail.label.order.id,
+      previewDetail.label.order.orderNumber
+    );
   };
 
   const labelData = previewDetail?.label;
@@ -342,6 +356,13 @@ export default function AdminShippingLabelsScreen() {
                     style={styles.secondaryAction}
                   >
                     <Text style={styles.secondaryActionText}>Preview</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleDownloadPdf(item.orderId, item.orderNumber)}
+                    disabled={isBusy}
+                    style={[styles.secondaryAction, isBusy ? styles.btnDisabled : null]}
+                  >
+                    <Text style={styles.secondaryActionText}>PDF</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => router.push(`/admin/order/${item.orderId}`)}

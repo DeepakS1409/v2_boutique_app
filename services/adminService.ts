@@ -1,3 +1,5 @@
+import { File, Paths } from 'expo-file-system';
+
 import { API_CONFIG } from '@/constants/api';
 import {
   ApiError,
@@ -236,7 +238,7 @@ export async function fetchAdminOrders(
     params,
     signal,
   });
-  return response.data;
+  return Array.isArray(response.data) ? response.data : [];
 }
 
 export async function updateAdminOrderStatus(
@@ -427,4 +429,47 @@ export async function scanAdminShippingLabel(
     { token }
   );
   return response.data;
+}
+
+export async function downloadAdminShippingLabelPdf(
+  token: string,
+  orderId: string,
+  orderNumber: string
+): Promise<string> {
+  const safeOrderNum = (orderNumber || orderId).replace(/[^A-Za-z0-9._-]/g, '_');
+  const url = `${API_CONFIG.v1BaseUrl}/admin/shipping-labels/${encodeURIComponent(orderId)}/pdf`;
+  const destination = new File(Paths.cache, `V2-Label-${safeOrderNum}.pdf`);
+
+  const downloaded = await File.downloadFileAsync(url, destination, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/pdf',
+    },
+    idempotent: true,
+  });
+
+  if (!downloaded.exists || downloaded.size === 0) {
+    throw new ApiError('Downloaded PDF file is empty.');
+  }
+
+  const head = await downloaded.text();
+  if (!head.startsWith('%PDF-')) {
+    let message = 'Unable to download shipping label PDF.';
+    try {
+      const parsed = JSON.parse(head) as { message?: string };
+      if (parsed?.message) {
+        message = parsed.message;
+      }
+    } catch {
+      // Keep default message
+    }
+    try {
+      downloaded.delete();
+    } catch {
+      // Ignore cleanup errors
+    }
+    throw new ApiError(message);
+  }
+
+  return downloaded.uri;
 }

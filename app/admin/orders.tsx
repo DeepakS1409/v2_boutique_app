@@ -75,7 +75,7 @@ export default function AdminOrdersScreen() {
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return orders.filter((order) => {
-      const normalizedStatus = order.orderStatus.toLowerCase();
+      const normalizedStatus = (order.orderStatus ?? '').toLowerCase();
       if (statusFilter !== 'all') {
         if (statusFilter === 'new') {
           if (
@@ -92,9 +92,9 @@ export default function AdminOrdersScreen() {
 
       if (!q) return true;
       return (
-        order.orderNumber.toLowerCase().includes(q) ||
-        order.customerName.toLowerCase().includes(q) ||
-        order.customerMobile.toLowerCase().includes(q)
+        (order.orderNumber ?? '').toLowerCase().includes(q) ||
+        (order.customerName ?? '').toLowerCase().includes(q) ||
+        (order.customerMobile ?? '').toLowerCase().includes(q)
       );
     });
   }, [orders, searchQuery, statusFilter]);
@@ -163,7 +163,7 @@ export default function AdminOrdersScreen() {
       ) : (
         <FlatList
           data={filteredOrders}
-          keyExtractor={(item) => item.id}
+          keyExtractor={(item, index) => item.id || item.orderNumber || String(index)}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
@@ -178,64 +178,69 @@ export default function AdminOrdersScreen() {
               <Text style={styles.emptyText}>No matching orders found.</Text>
             </View>
           }
-          renderItem={({ item }) => (
-            <Pressable
-              onPress={() => router.push(`/admin/order/${item.id}`)}
-              style={styles.orderCard}
-            >
-              <View style={styles.cardTop}>
-                <Text style={styles.orderNumber}>{item.orderNumber}</Text>
-                <View style={styles.badgeRow}>
-                  <View
-                    style={[
-                      styles.badge,
-                      item.paymentStatus === 'paid'
-                        ? styles.badgePaid
-                        : styles.badgePending,
-                    ]}
-                  >
-                    <Text
+          renderItem={({ item }) => {
+            const paymentStatus = (item.paymentStatus ?? 'pending').toLowerCase();
+            const orderStatus = (item.orderStatus ?? 'new').toUpperCase();
+            return (
+              <Pressable
+                onPress={() => router.push(`/admin/order/${item.id}`)}
+                style={styles.orderCard}
+              >
+                <View style={styles.cardTop}>
+                  <Text style={styles.orderNumber}>{item.orderNumber ?? 'Order'}</Text>
+                  <View style={styles.badgeRow}>
+                    <View
                       style={[
-                        styles.badgeText,
-                        item.paymentStatus === 'paid'
-                          ? styles.badgeTextPaid
-                          : styles.badgeTextPending,
+                        styles.badge,
+                        paymentStatus === 'paid'
+                          ? styles.badgePaid
+                          : styles.badgePending,
                       ]}
                     >
-                      {item.paymentStatus.toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={styles.badgeNeutral}>
-                    <Text style={styles.badgeNeutralText}>
-                      {item.orderStatus.toUpperCase()}
-                    </Text>
+                      <Text
+                        style={[
+                          styles.badgeText,
+                          paymentStatus === 'paid'
+                            ? styles.badgeTextPaid
+                            : styles.badgeTextPending,
+                        ]}
+                      >
+                        {paymentStatus.toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={styles.badgeNeutral}>
+                      <Text style={styles.badgeNeutralText}>
+                        {orderStatus}
+                      </Text>
+                    </View>
                   </View>
                 </View>
-              </View>
 
-              <Text style={styles.customerName}>
-                {item.customerName} • {item.customerMobile || item.deliveryCity}
-              </Text>
-              <Text style={styles.itemsSummary} numberOfLines={2}>
-                {item.itemsSummary}
-              </Text>
+                <Text style={styles.customerName}>
+                  {item.customerName ?? 'Customer'} •{' '}
+                  {item.customerMobile || item.deliveryCity || '—'}
+                </Text>
+                <Text style={styles.itemsSummary} numberOfLines={2}>
+                  {item.itemsSummary || 'No items recorded'}
+                </Text>
 
-              <View style={styles.cardBottom}>
-                <Text style={styles.dateText}>
-                  {item.createdAt
-                    ? new Date(item.createdAt).toLocaleDateString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                      })
-                    : ''}
-                </Text>
-                <Text style={styles.totalAmount}>
-                  {formatInr(item.totalAmount)}
-                </Text>
-              </View>
-            </Pressable>
-          )}
+                <View style={styles.cardBottom}>
+                  <Text style={styles.dateText}>
+                    {item.createdAt
+                      ? new Date(item.createdAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : ''}
+                  </Text>
+                  <Text style={styles.totalAmount}>
+                    {formatInr(Number(item.totalAmount) || 0)}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          }}
         />
       )}
     </View>

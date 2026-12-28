@@ -50,6 +50,7 @@ export {
   createAdminProduct,
   deactivateAdminCustomer,
   deleteAdminProduct,
+  downloadAdminShippingLabelPdf,
   fetchAdminCategories,
   fetchAdminCustomerDetail,
   fetchAdminCustomers,

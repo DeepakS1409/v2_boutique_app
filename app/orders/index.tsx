@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -84,22 +84,12 @@ export default function MyOrdersScreen() {
     [token, isAuthenticated]
   );
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void loadOrders('initial');
-    }, 0);
-    return () => {
-      clearTimeout(timer);
-      abortRef.current?.abort();
-    };
-  }, [loadOrders]);
-
   useFocusEffect(
     useCallback(() => {
-      const timer = setTimeout(() => {
-        void loadOrders('refresh');
-      }, 0);
-      return () => clearTimeout(timer);
+      void loadOrders('initial');
+      return () => {
+        abortRef.current?.abort();
+      };
     }, [loadOrders])
   );
 
@@ -161,13 +151,15 @@ export default function MyOrdersScreen() {
               />
             }
           >
-            {orders.map((order) => (
+            {orders.map((order, index) => {
+              const itemsCount = Array.isArray(order.items) ? order.items.length : 0;
+              return (
               <Pressable
-                key={order.id}
+                key={order.id || order.orderNumber || String(index)}
                 onPress={() =>
                   router.push({
                     pathname: '/orders/[orderNumber]',
-                    params: { orderNumber: order.orderNumber },
+                    params: { orderNumber: order.orderNumber ?? '' },
                   })
                 }
                 style={({ pressed }) => [
@@ -176,7 +168,7 @@ export default function MyOrdersScreen() {
                 ]}
               >
                 <View style={styles.topRow}>
-                  <Text style={styles.orderNumber}>{order.orderNumber}</Text>
+                  <Text style={styles.orderNumber}>{order.orderNumber ?? 'Order'}</Text>
                   <Text style={styles.orderDate}>
                     {formatOrderDate(order.createdAt)}
                   </Text>
@@ -184,8 +176,8 @@ export default function MyOrdersScreen() {
 
                 <View style={styles.midRow}>
                   <Text style={styles.itemCount}>
-                    {order.items.length}{' '}
-                    {order.items.length === 1 ? 'item' : 'items'} • Est.{' '}
+                    {itemsCount}{' '}
+                    {itemsCount === 1 ? 'item' : 'items'} • Est.{' '}
                     {formatEstimatedDeliveryDate(
                       resolveEstimatedDeliveryDate(
                         order.estimatedDeliveryDate,
@@ -194,19 +186,19 @@ export default function MyOrdersScreen() {
                     )}
                   </Text>
                   <Text style={styles.totalAmount}>
-                    {formatPrice(order.totalAmount, 'INR')}
+                    {formatPrice(Number(order.totalAmount) || 0, 'INR')}
                   </Text>
                 </View>
 
                 <View style={styles.statusRow}>
                   <View style={styles.pill}>
                     <Text style={styles.pillText}>
-                      Order: {order.orderStatus}
+                      Order: {order.orderStatus ?? 'New'}
                     </Text>
                   </View>
                   <View style={[styles.pill, styles.paymentPill]}>
                     <Text style={styles.paymentPillText}>
-                      Payment: {order.paymentStatus}
+                      Payment: {order.paymentStatus ?? 'Pending'}
                     </Text>
                   </View>
                   <Ionicons
@@ -216,7 +208,8 @@ export default function MyOrdersScreen() {
                   />
                 </View>
               </Pressable>
-            ))}
+              );
+            })}
           </ScrollView>
         )}
       </AuthGuardView>
