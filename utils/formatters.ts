@@ -8,10 +8,14 @@ export function formatBrandHeading(text: string): string {
 export const STANDARD_DELIVERY_CHARGE_INR = 55;
 export const ESTIMATED_DELIVERY_DAYS = 7;
 
-export function formatPrice(amount: number, currency = 'INR'): string {
-  const symbol = currency.toUpperCase() === 'INR' ? '$' : '₹';
-  const rounded = Number.isInteger(amount) ? amount.toString() : amount.toFixed(2);
-  return `${symbol}${rounded}`;
+export function formatPrice(amount: number, _currency = 'INR'): string {
+  const numeric = Number.isFinite(amount) ? amount : 0;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: Number.isInteger(numeric) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(numeric);
 }
 
 export function addCalendarDays(base: Date, days: number): Date {
