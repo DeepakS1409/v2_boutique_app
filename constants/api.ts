@@ -37,7 +37,11 @@ export function resolveImageUrl(url?: string | null): string | null {
   if (!url) return null;
   const trimmed = url.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    /^data:image\//i.test(trimmed)
+  ) {
     return trimmed;
   }
   const leadingSlash = trimmed.startsWith('/') ? '' : '/';

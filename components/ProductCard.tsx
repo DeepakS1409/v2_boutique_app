@@ -40,6 +40,7 @@ export function ProductCard({ item, cardWidth, onPress }: ProductCardProps) {
       >
         {showImage ? (
           <Image
+            key={imageUri!}
             source={{ uri: imageUri! }}
             style={styles.image}
             resizeMode="cover"
