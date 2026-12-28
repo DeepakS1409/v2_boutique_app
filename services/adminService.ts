@@ -321,62 +321,102 @@ export async function updateAdminStoreSettings(
 export async function visualSearchAdminInventory(
   token: string,
   imageUri: string,
-  mimeType = 'image/jpeg'
+  mimeType = 'image/jpeg',
+  base64Data?: string | null
 ): Promise<AdminVisualSearchResult> {
-  const formData = new FormData();
-  const ext = mimeType.includes('png')
+  const normalizedMime = mimeType.toLowerCase();
+  const ext = normalizedMime.includes('png')
     ? 'png'
-    : mimeType.includes('webp')
+    : normalizedMime.includes('webp')
       ? 'webp'
       : 'jpg';
-  formData.append('image', {
-    uri: imageUri,
-    name: `query.${ext}`,
-    type: mimeType,
-  } as unknown as Blob);
 
-  const response = await fetch(
-    `${API_CONFIG.v1BaseUrl}/admin/inventory/visual-search`,
-    {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: formData,
+  let resolvedBase64 = base64Data?.trim() || null;
+  if (!resolvedBase64 && imageUri) {
+    try {
+      const file = new File(imageUri);
+      if (file.exists) {
+        resolvedBase64 = await file.base64();
+      }
+    } catch {
+      resolvedBase64 = null;
     }
-  );
+  }
 
-  const json = (await response.json().catch(() => null)) as
-    | (ApiResponse<AdminVisualSearchResult> & {
-        message?: string;
-        errors?: Record<string, string[]>;
-      })
-    | null;
+  let data: AdminVisualSearchResult | undefined;
 
-  if (!response.ok || !json) {
-    const firstFieldError = json?.errors
-      ? Object.values(json.errors).flat()[0]
-      : undefined;
-    throw new ApiError(
-      firstFieldError ||
-        json?.message ||
-        `Visual search failed (${response.status}).`,
-      { status: response.status }
+  if (resolvedBase64) {
+    const dataUri = resolvedBase64.startsWith('data:')
+      ? resolvedBase64
+      : `data:${normalizedMime || 'image/jpeg'};base64,${resolvedBase64}`;
+    const response = await apiPost<ApiResponse<AdminVisualSearchResult>>(
+      '/admin/inventory/visual-search',
+      { imageBase64: dataUri },
+      { token, timeoutMs: 45000 }
     );
+    data = response.data;
+  } else {
+    const formData = new FormData();
+    formData.append('image', {
+      uri: imageUri,
+      name: `query.${ext}`,
+      type: normalizedMime || 'image/jpeg',
+    } as unknown as Blob);
+
+    let response: Response;
+    try {
+      response = await fetch(
+        `${API_CONFIG.v1BaseUrl}/admin/inventory/visual-search`,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: formData,
+        }
+      );
+    } catch (err) {
+      throw new ApiError(
+        err instanceof Error
+          ? `Network error during visual search: ${err.message}`
+          : 'Network error during visual search.',
+        { isNetworkError: true }
+      );
+    }
+
+    const json = (await response.json().catch(() => null)) as
+      | (ApiResponse<AdminVisualSearchResult> & {
+          message?: string;
+          errors?: Record<string, string[]>;
+        })
+      | null;
+
+    if (!response.ok || !json) {
+      const firstFieldError = json?.errors
+        ? Object.values(json.errors).flat()[0]
+        : undefined;
+      throw new ApiError(
+        firstFieldError ||
+          json?.message ||
+          `Visual search failed (${response.status}).`,
+        { status: response.status }
+      );
+    }
+    data = json.data;
   }
 
   return {
-    matches: Array.isArray(json.data?.matches)
-      ? json.data.matches.map((m) => ({
+    matches: Array.isArray(data?.matches)
+      ? data.matches.map((m) => ({
           ...m,
           sizeStocks: normalizeSizeStocks(
             (m as { sizeStocks?: unknown }).sizeStocks
           ),
         }))
       : [],
-    comparedCount: Number(json.data?.comparedCount ?? 0),
-    thresholdPercent: Number(json.data?.thresholdPercent ?? 42),
+    comparedCount: Number(data?.comparedCount ?? 0),
+    thresholdPercent: Number(data?.thresholdPercent ?? 42),
   };
 }
 

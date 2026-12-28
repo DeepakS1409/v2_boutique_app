@@ -49,6 +49,7 @@ export default function AdminInventoryScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [queryImageUri, setQueryImageUri] = useState<string | null>(null);
   const [queryImageMime, setQueryImageMime] = useState<string>('image/jpeg');
+  const [queryImageBase64, setQueryImageBase64] = useState<string | null>(null);
   const [visualSearching, setVisualSearching] = useState(false);
   const [visualResults, setVisualResults] = useState<
     AdminVisualSearchMatch[] | null
@@ -117,7 +118,8 @@ export default function AdminInventoryScreen() {
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ['images'],
         allowsEditing: false,
-        quality: 0.7,
+        quality: 0.6,
+        base64: true,
       };
 
       const result =
@@ -129,6 +131,7 @@ export default function AdminInventoryScreen() {
       const asset = result.assets[0];
       setQueryImageUri(asset.uri);
       setQueryImageMime(asset.mimeType || 'image/jpeg');
+      setQueryImageBase64(asset.base64 ?? null);
       setVisualResults(null);
     } catch {
       Alert.alert('Image Error', 'Unable to select image. Please try again.');
@@ -142,14 +145,15 @@ export default function AdminInventoryScreen() {
       const res = await visualSearchAdminInventory(
         token,
         queryImageUri,
-        queryImageMime
+        queryImageMime,
+        queryImageBase64
       );
       setVisualResults(res.matches);
       setComparedCount(res.comparedCount);
     } catch (err) {
       Alert.alert(
         'Visual Search Failed',
-        err instanceof ApiError
+        err instanceof Error && err.message
           ? err.message
           : 'Could not perform visual product search.'
       );
@@ -160,6 +164,7 @@ export default function AdminInventoryScreen() {
 
   const handleClearVisualSearch = () => {
     setQueryImageUri(null);
+    setQueryImageBase64(null);
     setVisualResults(null);
   };
 
