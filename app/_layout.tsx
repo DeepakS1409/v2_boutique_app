@@ -22,6 +22,7 @@ export default function RootLayout() {
             <Stack.Screen name="addresses/index" />
             <Stack.Screen name="orders/index" />
             <Stack.Screen name="orders/[orderNumber]" />
+            <Stack.Screen name="admin" />
           </Stack>
         </CartWishlistProvider>
       </AuthProvider>

@@ -21,14 +21,16 @@ import { useAuth } from '@/contexts/AuthContext';
 import { ApiError } from '@/services';
 
 export default function LoginScreen() {
-  const { login, isMutating } = useAuth();
+  const { login, loginAdmin, isMutating } = useAuth();
   const params = useLocalSearchParams<{
     redirect?: string;
     registered?: string;
     mobile?: string;
   }>();
 
+  const [loginMode, setLoginMode] = useState<'customer' | 'admin'>('customer');
   const [mobileNumber, setMobileNumber] = useState(params.mobile ?? '');
+  const [adminIdentifier, setAdminIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -37,6 +39,31 @@ export default function LoginScreen() {
   const handleLogin = async () => {
     setErrorMessage(null);
     setForgotNotice(false);
+
+    if (loginMode === 'admin') {
+      const trimmedId = adminIdentifier.trim();
+      if (!trimmedId) {
+        setErrorMessage('Please enter your admin email or mobile number.');
+        return;
+      }
+      if (!password) {
+        setErrorMessage('Please enter your password.');
+        return;
+      }
+
+      try {
+        await loginAdmin(trimmedId, password);
+        const target = (params.redirect || '/(tabs)/account') as Href;
+        router.replace(target);
+      } catch (error) {
+        setErrorMessage(
+          error instanceof ApiError
+            ? error.message
+            : 'Unable to sign in as admin. Please check your credentials.'
+        );
+      }
+      return;
+    }
 
     const digits = mobileNumber.replace(/\D/g, '');
     if (!/^[6-9]\d{9}$/.test(digits)) {
@@ -121,22 +148,89 @@ export default function LoginScreen() {
           ) : null}
 
           <View style={styles.formCard}>
-            <Text style={styles.label}>Mobile Number</Text>
-            <View style={styles.inputRow}>
-              <Text style={styles.prefix}>+91</Text>
-              <TextInput
-                style={styles.input}
-                value={mobileNumber}
-                onChangeText={(text) =>
-                  setMobileNumber(text.replace(/\D/g, '').slice(0, 10))
-                }
-                placeholder="10-digit mobile number"
-                placeholderTextColor={Colors.mutedText}
-                keyboardType="phone-pad"
-                maxLength={10}
-                editable={!isMutating}
-              />
+            <View style={styles.modeRow}>
+              <Pressable
+                onPress={() => {
+                  setLoginMode('customer');
+                  setErrorMessage(null);
+                }}
+                style={[
+                  styles.modeChip,
+                  loginMode === 'customer' ? styles.modeChipActive : null,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modeChipText,
+                    loginMode === 'customer' ? styles.modeChipTextActive : null,
+                  ]}
+                >
+                  Customer
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setLoginMode('admin');
+                  setErrorMessage(null);
+                }}
+                style={[
+                  styles.modeChip,
+                  loginMode === 'admin' ? styles.modeChipActive : null,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modeChipText,
+                    loginMode === 'admin' ? styles.modeChipTextActive : null,
+                  ]}
+                >
+                  Admin
+                </Text>
+              </Pressable>
             </View>
+
+            {loginMode === 'customer' ? (
+              <>
+                <Text style={styles.label}>Mobile Number</Text>
+                <View style={styles.inputRow}>
+                  <Text style={styles.prefix}>+91</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={mobileNumber}
+                    onChangeText={(text) =>
+                      setMobileNumber(text.replace(/\D/g, '').slice(0, 10))
+                    }
+                    placeholder="10-digit mobile number"
+                    placeholderTextColor={Colors.mutedText}
+                    keyboardType="phone-pad"
+                    maxLength={10}
+                    editable={!isMutating}
+                  />
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.label}>Admin Email or Mobile</Text>
+                <View style={styles.inputRow}>
+                  <Ionicons
+                    name="shield-checkmark-outline"
+                    size={18}
+                    color={Colors.slate}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    value={adminIdentifier}
+                    onChangeText={setAdminIdentifier}
+                    placeholder="Email address or 10-digit mobile"
+                    placeholderTextColor={Colors.mutedText}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    editable={!isMutating}
+                  />
+                </View>
+              </>
+            )}
 
             <Text style={styles.label}>Password</Text>
             <View style={styles.inputRow}>
@@ -389,5 +483,30 @@ const styles = StyleSheet.create({
     ...Typography.body,
     fontWeight: '700',
     color: Colors.rosewood,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    backgroundColor: Colors.surfaceSoft,
+    borderRadius: 8,
+    padding: 3,
+    gap: 4,
+    marginBottom: Spacing.sm,
+  },
+  modeChip: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 6,
+    alignItems: 'center',
+  },
+  modeChipActive: {
+    backgroundColor: Colors.obsidian,
+  },
+  modeChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.slate,
+  },
+  modeChipTextActive: {
+    color: Colors.champagne,
   },
 });

@@ -22,7 +22,11 @@ import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { ApiError, fetchCustomerOrderByNumber } from '@/services';
 import { CustomerOrder } from '@/types/order';
-import { formatPrice } from '@/utils/formatters';
+import {
+  formatEstimatedDeliveryDate,
+  formatPrice,
+  resolveEstimatedDeliveryDate,
+} from '@/utils/formatters';
 
 export default function OrderDetailsScreen() {
   const { orderNumber } = useLocalSearchParams<{ orderNumber: string }>();
@@ -221,7 +225,7 @@ export default function OrderDetailsScreen() {
                       </Text>
                     </View>
                     <Text style={styles.itemPrice}>
-                      {formatPrice(item.lineTotal, 'USD')}
+                      {formatPrice(item.lineTotal, 'INR')}
                     </Text>
                   </View>
                 );
@@ -244,19 +248,33 @@ export default function OrderDetailsScreen() {
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Subtotal</Text>
                 <Text style={styles.summaryValue}>
-                  {formatPrice(order.subtotal, 'USD')}
+                  {formatPrice(order.subtotal, 'INR')}
                 </Text>
               </View>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Delivery Charge</Text>
                 <Text style={styles.summaryValue}>
-                  {formatPrice(order.deliveryCharge, 'USD')}
+                  {formatPrice(order.deliveryCharge, 'INR')}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 11, color: Colors.slate, marginTop: -4, marginBottom: 4 }}>
+                Delivery charges may vary based on your location.
+              </Text>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Estimated Delivery</Text>
+                <Text style={styles.summaryValue}>
+                  {formatEstimatedDeliveryDate(
+                    resolveEstimatedDeliveryDate(
+                      order.estimatedDeliveryDate,
+                      order.createdAt
+                    )
+                  )}
                 </Text>
               </View>
               <View style={[styles.summaryRow, styles.totalRow]}>
                 <Text style={styles.totalLabel}>Total Amount</Text>
                 <Text style={styles.totalValue}>
-                  {formatPrice(order.totalAmount, 'USD')}
+                  {formatPrice(order.totalAmount, 'INR')}
                 </Text>
               </View>
             </View>

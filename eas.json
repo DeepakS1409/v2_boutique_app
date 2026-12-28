@@ -18,6 +18,7 @@
       },
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://v2-boutique-api.onrender.com/api",
+        "EXPO_PUBLIC_BOUTIQUE_WHATSAPP_NUMBER": "7306117078",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
       }
     },
@@ -29,6 +30,7 @@
       },
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://v2-boutique-api.onrender.com/api",
+        "EXPO_PUBLIC_BOUTIQUE_WHATSAPP_NUMBER": "7306117078",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
       }
     }

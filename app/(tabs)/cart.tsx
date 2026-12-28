@@ -146,8 +146,8 @@ export default function CartScreen() {
                     </Text>
 
                     <Text style={styles.itemPrice}>
-                      {formatPrice(unitPrice, 'USD')} × {item.quantity} ={' '}
-                      {formatPrice(unitPrice * item.quantity, 'USD')}
+                      {formatPrice(unitPrice, 'INR')} × {item.quantity} ={' '}
+                      {formatPrice(unitPrice * item.quantity, 'INR')}
                     </Text>
 
                     <View style={styles.actionsRow}>
@@ -265,13 +265,13 @@ export default function CartScreen() {
                   Subtotal ({cartCount} {cartCount === 1 ? 'item' : 'items'})
                 </Text>
                 <Text style={styles.summaryValue}>
-                  {formatPrice(cartSubtotal, 'USD')}
+                  {formatPrice(cartSubtotal, 'INR')}
                 </Text>
               </View>
               <View style={[styles.summaryRow, styles.summaryTotalRow]}>
                 <Text style={styles.totalLabel}>Total</Text>
                 <Text style={styles.totalValue}>
-                  {formatPrice(cartSubtotal, 'USD')}
+                  {formatPrice(cartSubtotal, 'INR')}
                 </Text>
               </View>
 

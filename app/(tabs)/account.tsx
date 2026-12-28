@@ -65,6 +65,7 @@ export default function AccountScreen() {
   const {
     user,
     isAuthenticated,
+    isAdmin,
     isInitializing,
     isMutating,
     logout,
@@ -170,6 +171,37 @@ export default function AccountScreen() {
               </View>
             </View>
           )}
+
+          {isAuthenticated && isAdmin ? (
+            <Pressable
+              onPress={() => router.push('/admin')}
+              style={({ pressed }) => [
+                styles.adminPanelCard,
+                pressed ? styles.btnPressed : null,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Open Admin Panel"
+            >
+              <View style={styles.adminPanelIconWrap}>
+                <Ionicons
+                  name="shield-checkmark"
+                  size={20}
+                  color={Colors.champagne}
+                />
+              </View>
+              <View style={styles.adminPanelTextWrap}>
+                <Text style={styles.adminPanelTitle}>Admin Panel</Text>
+                <Text style={styles.adminPanelSubtitle}>
+                  Manage orders, products, inventory & store settings
+                </Text>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={18}
+                color={Colors.champagne}
+              />
+            </Pressable>
+          ) : null}
 
           <Text style={styles.sectionLabel}>ACCOUNT SECTIONS</Text>
 
@@ -458,5 +490,37 @@ const styles = StyleSheet.create({
   },
   btnPressed: {
     opacity: 0.85,
+  },
+  adminPanelCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.obsidian,
+    borderRadius: 12,
+    padding: Spacing.md,
+    gap: Spacing.md,
+    marginBottom: Spacing.xl,
+  },
+  adminPanelIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  adminPanelTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  adminPanelTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.champagne,
+  },
+  adminPanelSubtitle: {
+    fontSize: 12,
+    color: Colors.warmWhite,
+    opacity: 0.85,
+    marginTop: 2,
   },
 });

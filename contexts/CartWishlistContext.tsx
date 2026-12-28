@@ -98,7 +98,7 @@ export function CartWishlistProvider({
   );
 
   const refreshAll = useCallback(async () => {
-    if (!isAuthenticated || !token) {
+    if (!isAuthenticated || !token || user?.role !== 'customer') {
       setCartItems([]);
       setWishlistIds([]);
       setWishlistProducts([]);
@@ -163,7 +163,7 @@ export function CartWishlistProvider({
     setWishlistProducts([]);
     setErrorMessage(null);
 
-    if (!isAuthenticated || !token || !user?.id) {
+    if (!isAuthenticated || !token || !user?.id || user.role !== 'customer') {
       setIsLoading(false);
       return;
     }

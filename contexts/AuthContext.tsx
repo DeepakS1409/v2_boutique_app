@@ -7,9 +7,12 @@ import React, {
 } from 'react';
 
 import {
+  adminLogin,
   ApiError,
+  fetchAdminMe,
   fetchAuthenticatedUser,
   loginMobile,
+  logoutAdmin,
   logoutAuthenticatedUser,
   updateCustomerProfile,
 } from '@/services';
@@ -25,9 +28,11 @@ interface AuthContextValue {
   user: AuthUser | null;
   token: string | null;
   isAuthenticated: boolean;
+  isAdmin: boolean;
   isInitializing: boolean;
   isMutating: boolean;
   login: (payload: LoginMobilePayload) => Promise<AuthUser>;
+  loginAdmin: (identifier: string, password: string) => Promise<AuthUser>;
   logout: () => Promise<void>;
   updateProfile: (payload: UpdateProfilePayload) => Promise<AuthUser>;
   refreshSession: () => Promise<void>;
@@ -51,6 +56,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       const me = await fetchAuthenticatedUser(storedToken, signal);
+      if (me.role === 'super_admin') {
+        const verifiedAdmin = await fetchAdminMe(storedToken, signal);
+        setToken(storedToken);
+        setUser(verifiedAdmin);
+        return;
+      }
+
       if (me.role !== 'customer') {
         await clearStoredToken();
         setUser(null);
@@ -90,23 +102,65 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (payload: LoginMobilePayload): Promise<AuthUser> => {
     setIsMutating(true);
     try {
-      const data = await loginMobile(payload);
-      await setStoredToken(data.token);
-      setToken(data.token);
-      setUser(data.user);
-      return data.user;
+      try {
+        const data = await loginMobile(payload);
+        await setStoredToken(data.token);
+        setToken(data.token);
+        setUser(data.user);
+        return data.user;
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          err.status === 403 &&
+          err.message.toLowerCase().includes('admin portal')
+        ) {
+          const adminData = await adminLogin(
+            payload.mobile_number,
+            payload.password
+          );
+          const verified = await fetchAdminMe(adminData.token);
+          await setStoredToken(adminData.token);
+          setToken(adminData.token);
+          setUser(verified);
+          return verified;
+        }
+        throw err;
+      }
     } finally {
       setIsMutating(false);
     }
   }, []);
 
+  const loginAdmin = useCallback(
+    async (identifier: string, password: string): Promise<AuthUser> => {
+      setIsMutating(true);
+      try {
+        const adminData = await adminLogin(identifier, password);
+        const verified = await fetchAdminMe(adminData.token);
+        await setStoredToken(adminData.token);
+        setToken(adminData.token);
+        setUser(verified);
+        return verified;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    []
+  );
+
   const logout = useCallback(async () => {
     setIsMutating(true);
     try {
       if (token) {
-        await logoutAuthenticatedUser(token).catch(() => {
-          // Always clear local session even if server token already expired.
-        });
+        if (user?.role === 'super_admin') {
+          await logoutAdmin(token).catch(() => {
+            // Always clear local session even if server token already expired.
+          });
+        } else {
+          await logoutAuthenticatedUser(token).catch(() => {
+            // Always clear local session even if server token already expired.
+          });
+        }
       }
     } finally {
       await clearStoredToken();
@@ -114,7 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setIsMutating(false);
     }
-  }, [token]);
+  }, [token, user?.role]);
 
   const updateProfile = useCallback(
     async (payload: UpdateProfilePayload): Promise<AuthUser> => {
@@ -143,9 +197,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         token,
         isAuthenticated: Boolean(user && token),
+        isAdmin: user?.role === 'super_admin',
         isInitializing,
         isMutating,
         login,
+        loginAdmin,
         logout,
         updateProfile,
         refreshSession,

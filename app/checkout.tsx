@@ -38,7 +38,14 @@ import {
   SavedAddress,
   StoreSettings,
 } from '@/types/order';
-import { formatPrice } from '@/utils/formatters';
+import {
+  ESTIMATED_DELIVERY_DAYS,
+  STANDARD_DELIVERY_CHARGE_INR,
+  addCalendarDays,
+  formatEstimatedDeliveryDate,
+  formatPrice,
+  resolveEstimatedDeliveryDate,
+} from '@/utils/formatters';
 import { openWhatsAppOrder } from '@/utils/whatsapp';
 
 function createIdempotencyKey(): string {
@@ -110,9 +117,12 @@ export default function CheckoutScreen() {
     null
   );
   const [whatsAppOpened, setWhatsAppOpened] = useState(false);
+  const [whatsAppError, setWhatsAppError] = useState<string | null>(null);
+  const [openingWhatsApp, setOpeningWhatsApp] = useState(false);
 
   const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
   const submittingRef = useRef(false);
+  const openingWhatsAppRef = useRef(false);
 
   const applySavedAddress = useCallback(
     (addr: SavedAddress) => {
@@ -287,12 +297,13 @@ export default function CheckoutScreen() {
         await refreshAll();
       }
 
-      const opened = await openWhatsAppOrder(
+      const launch = await openWhatsAppOrder(
         result.order,
         storeSettings?.contactPhone,
         storeSettings?.boutiqueName || 'V2 BOUTIQUE'
       );
-      setWhatsAppOpened(opened);
+      setWhatsAppOpened(launch.opened);
+      setWhatsAppError(launch.errorMessage ?? null);
     } catch (error) {
       setErrorMessage(
         error instanceof ApiError
@@ -348,34 +359,67 @@ export default function CheckoutScreen() {
                 {placedOrder.paymentStatus}
               </Text>
               <Text style={styles.totalConfirm}>
-                Total Amount: {formatPrice(placedOrder.totalAmount, 'USD')}
+                Total Amount: {formatPrice(placedOrder.totalAmount, 'INR')}
+              </Text>
+              <Text style={styles.statusMeta}>
+                Estimated Delivery:{' '}
+                {formatEstimatedDeliveryDate(
+                  resolveEstimatedDeliveryDate(
+                    placedOrder.order.estimatedDeliveryDate,
+                    placedOrder.order.createdAt
+                  )
+                )}
               </Text>
 
               <View style={styles.whatsAppBox}>
                 <Text style={styles.whatsAppInfo}>
-                  {whatsAppOpened
-                    ? 'WhatsApp was opened with your prefilled order details. Please press Send in WhatsApp to complete your message.'
-                    : 'Your order is saved safely. WhatsApp could not be opened automatically—use the button below to open WhatsApp and manually send your order details.'}
+                  {whatsAppError
+                    ? whatsAppError
+                    : whatsAppOpened
+                      ? 'WhatsApp was opened with your prefilled order details. Please press Send in WhatsApp to complete your message.'
+                      : 'Your order is saved safely. Tap below to open WhatsApp and manually send your order details.'}
                 </Text>
               </View>
 
               <Pressable
-                onPress={() =>
+                disabled={openingWhatsApp}
+                onPress={() => {
+                  if (openingWhatsAppRef.current) return;
+                  openingWhatsAppRef.current = true;
+                  setOpeningWhatsApp(true);
+                  setWhatsAppError(null);
                   void openWhatsAppOrder(
                     placedOrder.order,
                     storeSettings?.contactPhone,
                     storeSettings?.boutiqueName || 'V2 BOUTIQUE'
                   )
-                }
-                style={styles.whatsAppBtn}
+                    .then((launch) => {
+                      setWhatsAppOpened(launch.opened);
+                      setWhatsAppError(launch.errorMessage ?? null);
+                    })
+                    .finally(() => {
+                      openingWhatsAppRef.current = false;
+                      setOpeningWhatsApp(false);
+                    });
+                }}
+                style={[
+                  styles.whatsAppBtn,
+                  openingWhatsApp ? styles.btnDisabled : null,
+                ]}
                 accessibilityRole="button"
               >
-                <Ionicons
-                  name="logo-whatsapp"
-                  size={18}
-                  color={Colors.warmWhite}
-                />
-                <Text style={styles.whatsAppBtnText}>OPEN WHATSAPP</Text>
+                {openingWhatsApp ? (
+                  <ActivityIndicator size="small" color={Colors.warmWhite} />
+                ) : (
+                  <>
+                    <Ionicons
+                      name="logo-whatsapp"
+                      size={18}
+                      color={Colors.warmWhite}
+                    />
+                    <Text style={styles.whatsAppBtnText}>OPEN WHATSAPP</Text>
+                  </>
+                )}
               </Pressable>
 
               <Pressable
@@ -471,7 +515,7 @@ export default function CheckoutScreen() {
                         </Text>
                       </View>
                       <Text style={styles.itemPrice}>
-                        {formatPrice((item.price ?? 0) * item.quantity, 'USD')}
+                        {formatPrice((item.price ?? 0) * item.quantity, 'INR')}
                       </Text>
                     </View>
                   );
@@ -630,15 +674,39 @@ export default function CheckoutScreen() {
               <Text style={styles.sectionLabel}>PRICE SUMMARY</Text>
               <View style={styles.card}>
                 <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Items Subtotal</Text>
+                  <Text style={styles.summaryLabel}>Subtotal</Text>
                   <Text style={styles.summaryValue}>
-                    {formatPrice(checkoutSubtotal, 'USD')}
+                    {formatPrice(checkoutSubtotal, 'INR')}
+                  </Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Delivery Charge</Text>
+                  <Text style={styles.summaryValue}>
+                    {formatPrice(
+                      checkoutSubtotal > 0 ? STANDARD_DELIVERY_CHARGE_INR : 0,
+                      'INR'
+                    )}
+                  </Text>
+                </View>
+                <Text style={styles.paymentNote}>
+                  Delivery charges may vary based on your location.
+                </Text>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Estimated Delivery</Text>
+                  <Text style={styles.summaryValue}>
+                    {formatEstimatedDeliveryDate(
+                      addCalendarDays(new Date(), ESTIMATED_DELIVERY_DAYS)
+                    )}
                   </Text>
                 </View>
                 <View style={[styles.summaryRow, styles.totalRow]}>
-                  <Text style={styles.totalLabel}>Order Total</Text>
+                  <Text style={styles.totalLabel}>Final Total</Text>
                   <Text style={styles.totalValue}>
-                    {formatPrice(checkoutSubtotal, 'USD')}
+                    {formatPrice(
+                      checkoutSubtotal +
+                        (checkoutSubtotal > 0 ? STANDARD_DELIVERY_CHARGE_INR : 0),
+                      'INR'
+                    )}
                   </Text>
                 </View>
                 <Text style={styles.paymentNote}>

@@ -242,7 +242,7 @@ export default function ProductDetailsScreen() {
         slug: product.slug,
         name: product.name,
         price: String(product.selling_price),
-        currency: product.currency || 'USD',
+        currency: product.currency || 'INR',
         image: previewImage,
         size: effectiveSize,
         colour: effectiveColour,
@@ -399,12 +399,12 @@ export default function ProductDetailsScreen() {
                     ) : null}
                   </View>
                   <View style={styles.chipRow}>
-                    {allSizes.map((size) => {
+                    {allSizes.map((size, index) => {
                       const isAvailable = size.available && size.stock_quantity > 0;
                       const isSelected = selectedSize === size.label;
                       return (
                         <Pressable
-                          key={size.label}
+                          key={`${product.id}-${size.label}-${index}`}
                           disabled={!isAvailable}
                           onPress={() => {
                             setSelectedSize(size.label);

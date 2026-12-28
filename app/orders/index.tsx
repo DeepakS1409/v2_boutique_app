@@ -20,7 +20,11 @@ import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { ApiError, fetchCustomerOrders } from '@/services';
 import { CustomerOrder } from '@/types/order';
-import { formatPrice } from '@/utils/formatters';
+import {
+  formatEstimatedDeliveryDate,
+  formatPrice,
+  resolveEstimatedDeliveryDate,
+} from '@/utils/formatters';
 
 function formatOrderDate(iso?: string | null): string {
   if (!iso) return 'Recent';
@@ -181,10 +185,16 @@ export default function MyOrdersScreen() {
                 <View style={styles.midRow}>
                   <Text style={styles.itemCount}>
                     {order.items.length}{' '}
-                    {order.items.length === 1 ? 'item' : 'items'}
+                    {order.items.length === 1 ? 'item' : 'items'} • Est.{' '}
+                    {formatEstimatedDeliveryDate(
+                      resolveEstimatedDeliveryDate(
+                        order.estimatedDeliveryDate,
+                        order.createdAt
+                      )
+                    )}
                   </Text>
                   <Text style={styles.totalAmount}>
-                    {formatPrice(order.totalAmount, 'USD')}
+                    {formatPrice(order.totalAmount, 'INR')}
                   </Text>
                 </View>
 

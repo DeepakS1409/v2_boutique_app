@@ -49,6 +49,7 @@ export interface CustomerOrder {
   paymentMethod: string;
   paymentStatus: string;
   orderStatus: string;
+  estimatedDeliveryDate?: string | null;
   createdAt?: string | null;
   items: CustomerOrderItem[];
 }
@@ -70,6 +71,11 @@ export interface StoreSettings {
   storeDescription: string;
   contactEmail: string;
   contactPhone: string;
+  showFeaturedCollections?: boolean;
+  showDiscounts?: boolean;
+  lowStockThreshold?: number;
+  deliveryCharge?: number;
+  estimatedDeliveryDays?: number;
 }
 
 export interface SavedAddress {

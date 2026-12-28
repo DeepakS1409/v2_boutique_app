@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { Linking } from 'react-native';
 
 import { CustomerOrder } from '@/types/order';
@@ -7,8 +8,27 @@ function normalizeWhatsAppDigits(rawPhone?: string | null): string | null {
   if (!rawPhone) return null;
   const digits = rawPhone.replace(/\D/g, '');
   if (!digits) return null;
-  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 10 && /^[6-9]/.test(digits)) {
+    return `91${digits}`;
+  }
   return digits;
+}
+
+export function resolveBoutiqueWhatsAppNumber(
+  storeContactPhone?: string | null
+): string | null {
+  const fromStore = normalizeWhatsAppDigits(storeContactPhone);
+  if (fromStore) return fromStore;
+
+  const fromEnv = normalizeWhatsAppDigits(
+    process.env.EXPO_PUBLIC_BOUTIQUE_WHATSAPP_NUMBER
+  );
+  if (fromEnv) return fromEnv;
+
+  const extra = Constants.expoConfig?.extra as
+    | { whatsappNumber?: string }
+    | undefined;
+  return normalizeWhatsAppDigits(extra?.whatsappNumber);
 }
 
 export function buildWhatsAppOrderMessage(
@@ -17,7 +37,7 @@ export function buildWhatsAppOrderMessage(
 ): string {
   const itemLines = order.items.map(
     (item, index) =>
-      `${index + 1}. ${item.productNameSnapshot} (Size: ${item.selectedSize}, Colour: ${item.selectedColour}) x${item.quantity} — ${formatPrice(item.lineTotal, 'USD')}`
+      `${index + 1}. ${item.productNameSnapshot} (Size: ${item.selectedSize}, Colour: ${item.selectedColour}) x${item.quantity} — ${formatPrice(item.lineTotal, 'INR')}`
   );
 
   const addr = order.deliveryAddress;
@@ -29,7 +49,8 @@ export function buildWhatsAppOrderMessage(
     addr.area,
     addr.city,
     addr.state,
-    addr.pinCode,
+    addr.pinCode ? `- ${addr.pinCode}` : '',
+    addr.landmark ? `(Landmark: ${addr.landmark})` : '',
   ]
     .filter(Boolean)
     .map(String)
@@ -42,7 +63,9 @@ export function buildWhatsAppOrderMessage(
     'Items:',
     ...itemLines,
     '',
-    `Total Amount: ${formatPrice(order.totalAmount, 'USD')}`,
+    `Subtotal: ${formatPrice(order.subtotal, 'INR')}`,
+    `Delivery Charge: ${order.deliveryCharge === 0 ? 'Free' : formatPrice(order.deliveryCharge, 'INR')}`,
+    `Total Amount: ${formatPrice(order.totalAmount, 'INR')}`,
     `Payment Status: ${order.paymentStatus}`,
     '',
     `Customer: ${name} (${phone})`,
@@ -52,23 +75,50 @@ export function buildWhatsAppOrderMessage(
   ].join('\n');
 }
 
+export function buildWhatsAppClickToChatUrl(
+  order: CustomerOrder,
+  contactPhone?: string | null,
+  boutiqueName = 'V2 BOUTIQUE'
+): string | null {
+  const digits = resolveBoutiqueWhatsAppNumber(contactPhone);
+  if (!digits || !/^\d{10,15}$/.test(digits)) {
+    return null;
+  }
+
+  const encodedMessage = encodeURIComponent(
+    buildWhatsAppOrderMessage(order, boutiqueName)
+  );
+  const url = `https://wa.me/${digits}?text=${encodedMessage}`;
+  return /^https:\/\/wa\.me\/\d{10,15}\?text=.+/.test(url) ? url : null;
+}
+
+export interface WhatsAppLaunchResult {
+  opened: boolean;
+  errorMessage?: string;
+}
+
 export async function openWhatsAppOrder(
   order: CustomerOrder,
   contactPhone?: string | null,
   boutiqueName = 'V2 BOUTIQUE'
-): Promise<boolean> {
-  const digits = normalizeWhatsAppDigits(contactPhone);
-  if (!digits) return false;
-
-  const message = buildWhatsAppOrderMessage(order, boutiqueName);
-  const url = `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+): Promise<WhatsAppLaunchResult> {
+  const url = buildWhatsAppClickToChatUrl(order, contactPhone, boutiqueName);
+  if (!url) {
+    return {
+      opened: false,
+      errorMessage:
+        'Boutique WhatsApp number is not configured. Your order is saved safely in My Orders.',
+    };
+  }
 
   try {
-    const supported = await Linking.canOpenURL(url);
-    if (!supported) return false;
     await Linking.openURL(url);
-    return true;
+    return { opened: true };
   } catch {
-    return false;
+    return {
+      opened: false,
+      errorMessage:
+        'Could not open WhatsApp or your browser. Your order is saved safely in My Orders.',
+    };
   }
 }

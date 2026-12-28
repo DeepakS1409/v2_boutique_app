@@ -2,7 +2,7 @@
   "expo": {
     "name": "V2 BOUTIQUE",
     "slug": "v2-boutique-app",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "orientation": "portrait",
     "scheme": "v2boutique",
     "icon": "./assets/icon.png",
@@ -12,11 +12,11 @@
     },
     "android": {
       "package": "com.v2boutique.app",
+      "versionCode": 5,
       "adaptiveIcon": {
-        "backgroundColor": "#0D0D0F",
+        "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundImage": "./assets/android-icon-background.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -25,6 +25,7 @@
     },
     "extra": {
       "apiBaseUrl": "https://v2-boutique-api.onrender.com/api",
+      "whatsappNumber": "7306117078",
       "router": {
         "asyncRoutes": {
           "web": true
@@ -44,7 +45,21 @@
           "resizeMode": "contain"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow V2 BOUTIQUE to access your photos to upload product images.",
+          "cameraPermission": "Allow V2 BOUTIQUE to use the camera for visual product search."
+        }
+      ],
+      "expo-sharing",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow V2 BOUTIQUE to use the camera to scan shipping label barcodes and QR codes."
+        }
+      ]
     ],
     "owner": "deepaks14"
   }

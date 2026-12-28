@@ -244,9 +244,9 @@ export default function WishlistScreen() {
             <View style={styles.sizeRow}>
               {sizeModalProduct?.sizes
                 ?.filter((s) => s.available && s.stock_quantity > 0)
-                .map((size) => (
+                .map((size, index) => (
                   <Pressable
-                    key={size.label}
+                    key={`${sizeModalProduct.id}-${size.label}-${index}`}
                     onPress={() => void handleConfirmSizeAndMove(size.label)}
                     style={styles.sizeOption}
                   >
